@@ -1,15 +1,20 @@
 /*
   TCS34725 soccer robot for Arduino Mega 2560, based on MegaOGTest.
-  Same ball following, sideways/forward search, gyro heading hold, and
+  Same ball following, backward search, gyro heading hold, and
   TCS34725 white-line escape through a TCA9548A multiplexer.
-  The robot starts in AUTO after startup calibration and fresh color readings.
+  Saved GREEN calibration is loaded from EEPROM at startup when valid.
+  The robot starts in AUTO after fresh color readings.
 */
 
 #include <Wire.h>
 #include <EEPROM.h>
 #include <Adafruit_NeoPixel.h>
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
+
+struct GreenReference;
+struct StoredGreenCalibration;
 
 #if !defined(__AVR_ATmega2560__)
 #error Select Arduino Mega or Mega 2560 with the ATmega2560 processor.
@@ -129,7 +134,7 @@ constexpr float TCS_GREEN_TOLERANCE = 0.05f;
 constexpr float TCS_MIN_BRIGHTNESS_RATIO = 0.30f;
 // Bright tape is a line even if its normalized RGB looks similar to green.
 constexpr float TCS_WHITE_BRIGHTNESS_RATIO = 1.50f;
-constexpr int LINE_ESCAPE_SPEED = 165;
+constexpr int LINE_ESCAPE_SPEED = 255;
 
 const uint8_t tcsChannels[] = {0, 1, 3, 2};
 const char *const tcsNames[] = {"FRONT", "LEFT", "BACK", "RIGHT"};
@@ -141,6 +146,21 @@ struct GreenReference {
   float green;
   float blue;
   float clear;
+};
+
+// EEPROM bytes 0-1 hold motor directions. Keep color calibration separate.
+constexpr int TCS_GREEN_EEPROM_ADDRESS = 16;
+constexpr uint32_t TCS_GREEN_MAGIC = 0x54435347UL;
+constexpr uint8_t TCS_GREEN_VERSION = 1;
+struct StoredGreenCalibration {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t atime;
+  uint8_t gain;
+  uint8_t brightness;
+  uint8_t channels[4];
+  GreenReference reference[4];
+  uint32_t checksum;
 };
 
 struct TcsReading {
@@ -156,6 +176,67 @@ bool tcsHardwareReady = false;
 bool tcsCalibrationComplete = false;
 uint8_t tcsRoundRobinIndex = 0;
 unsigned long lastTcsPollUs = 0;
+
+bool validGreenReference(const GreenReference &reference) {
+  if (!(reference.red >= 0.0f && reference.red <= 1.0f &&
+        reference.green >= 0.0f && reference.green <= 1.0f &&
+        reference.blue >= 0.0f && reference.blue <= 1.0f &&
+        reference.clear > 0.0f && reference.clear < TCS_SATURATION)) return false;
+  const float total = reference.red + reference.green + reference.blue;
+  return total >= 0.98f && total <= 1.02f;
+}
+
+uint32_t greenCalibrationChecksum(const StoredGreenCalibration &stored) {
+  const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&stored);
+  const size_t length = offsetof(StoredGreenCalibration, checksum);
+  uint32_t hash = 2166136261UL;
+  for (size_t i = 0; i < length; ++i) {
+    hash ^= bytes[i];
+    hash *= 16777619UL;
+  }
+  return hash;
+}
+
+bool loadStoredTcsGreen() {
+  if (TCS_GREEN_EEPROM_ADDRESS + sizeof(StoredGreenCalibration) > EEPROM.length())
+    return false;
+  StoredGreenCalibration stored;
+  EEPROM.get(TCS_GREEN_EEPROM_ADDRESS, stored);
+  if (stored.magic != TCS_GREEN_MAGIC ||
+      stored.version != TCS_GREEN_VERSION ||
+      stored.atime != TCS_ATIME || stored.gain != TCS_GAIN ||
+      stored.brightness != TCS_LIGHT_BRIGHTNESS ||
+      stored.checksum != greenCalibrationChecksum(stored)) return false;
+  for (uint8_t i = 0; i < tcsCount; ++i) {
+    if (stored.channels[i] != tcsChannels[i] ||
+        !validGreenReference(stored.reference[i])) return false;
+  }
+  for (uint8_t i = 0; i < tcsCount; ++i) tcsGreen[i] = stored.reference[i];
+  tcsCalibrationComplete = true;
+  return true;
+}
+
+bool saveStoredTcsGreen() {
+  if (TCS_GREEN_EEPROM_ADDRESS + sizeof(StoredGreenCalibration) > EEPROM.length())
+    return false;
+  StoredGreenCalibration stored = {};
+  stored.magic = TCS_GREEN_MAGIC;
+  stored.version = TCS_GREEN_VERSION;
+  stored.atime = TCS_ATIME;
+  stored.gain = TCS_GAIN;
+  stored.brightness = TCS_LIGHT_BRIGHTNESS;
+  for (uint8_t i = 0; i < tcsCount; ++i) {
+    if (!validGreenReference(tcsGreen[i])) return false;
+    stored.channels[i] = tcsChannels[i];
+    stored.reference[i] = tcsGreen[i];
+  }
+  stored.checksum = greenCalibrationChecksum(stored);
+  EEPROM.put(TCS_GREEN_EEPROM_ADDRESS, stored);
+  StoredGreenCalibration check;
+  EEPROM.get(TCS_GREEN_EEPROM_ADDRESS, check);
+  return check.magic == stored.magic &&
+         check.checksum == greenCalibrationChecksum(check);
+}
 
 bool tcsSetMux(uint8_t mask) {
   Wire.beginTransmission(TCA_ADDR);
@@ -329,6 +410,10 @@ void calibrateTcsGreen() {
   }
   tcsCalibrationComplete = complete;
   Serial.println(complete ? F("GREEN calibration complete.") : F("GREEN calibration failed. AUTO held."));
+  if (complete) {
+    Serial.println(saveStoredTcsGreen() ? F("GREEN calibration saved in EEPROM.")
+                                        : F("EEPROM save failed; calibrate again after restart."));
+  }
 }
 
 void printTcsReadings() {
@@ -506,26 +591,19 @@ int lastFollowVy = 0;
 // BALL FOLLOW SPEEDS
 // ============================================================
 
-const int BALL_FORWARD_SPEED = 170;
-const int BALL_STRAFE_SPEED = 170;
+const int BALL_FORWARD_SPEED = 255;
+const int BALL_STRAFE_SPEED = 255;
 const int BALL_STRAFE_MIN = 40;
 const int CENTER_DEADZONE_ENTER = 550;
 const int CENTER_DEADZONE_EXIT = 300;
-const unsigned long FOLLOW_RAMP_INTERVAL_MS = 20;
-const int FOLLOW_FORWARD_STEP = 25;
-const int FOLLOW_STRAFE_STEP = 18;
-int followCommandVy = 0;
-int followCommandVx = 0;
-unsigned long lastFollowRampMs = 0;
-bool followRampActive = false;
 int debugYawCorrection = 0;
 
 // ============================================================
 // SEARCH SETTINGS
 // ============================================================
 
-const int SEARCH_BACK_SPEED = 100;
-const int SEARCH_BACK_STEER = 60;
+const int SEARCH_BACK_SPEED = 255;
+const int SEARCH_BACK_STEER = 80;
 
 // ============================================================
 // SEARCH STATE
@@ -1059,33 +1137,6 @@ int calculateBallStrafe(
   return error < 0 ? -speed : speed;
 }
 
-void resetFollowRamp(int vy, int vx) {
-  followCommandVy = vy;
-  followCommandVx = vx;
-  followRampActive = false;
-}
-
-void rampFollowCommand(int targetVy, int targetVx, int &vy, int &vx) {
-  const unsigned long now = millis();
-  if (!followRampActive) {
-    lastFollowRampMs = now - FOLLOW_RAMP_INTERVAL_MS;
-    followRampActive = true;
-  }
-  unsigned long steps = (now - lastFollowRampMs) / FOLLOW_RAMP_INTERVAL_MS;
-  if (steps > 0) {
-    if (steps > 4) steps = 4;  // No large jump after an I2C delay.
-    const int forwardLimit = int(steps) * FOLLOW_FORWARD_STEP;
-    const int strafeLimit = int(steps) * FOLLOW_STRAFE_STEP;
-    followCommandVy += constrain(targetVy - followCommandVy,
-                                 -forwardLimit, forwardLimit);
-    followCommandVx += constrain(targetVx - followCommandVx,
-                                 -strafeLimit, strafeLimit);
-    lastFollowRampMs = now;
-  }
-  vy = followCommandVy;
-  vx = followCommandVx;
-}
-
 // ============================================================
 // SEARCH
 // ============================================================
@@ -1125,14 +1176,12 @@ void followBall() {
     debugVX = 0;
     debugVY = 0;
     debugYawCorrection = 0;
-    resetFollowRamp(0, 0);
     if (tcsWaitEvents < 65535) ++tcsWaitEvents;
     reportIrState(F("TCS_WAIT"));
     return;
   }
 
   if (lineEscape) {
-    resetFollowRamp(debugVY, debugVX);
     if (lineEscapeEvents < 65535) ++lineEscapeEvents;
     reportIrState(F("LINE_ESCAPE"));
     return;
@@ -1143,7 +1192,6 @@ void followBall() {
     debugVX = 0;
     debugVY = 0;
     debugYawCorrection = 0;
-    resetFollowRamp(0, 0);
     reportIrState(F("IR_FAULT"));
     return;
   }
@@ -1160,17 +1208,15 @@ void followBall() {
     }
 
     if (millis() - ballLostTime < BALL_LOST_GRACE_MS) {
-      debugVX = lastFollowVx / 2;
-      // A brief IR dropout must not brake a robot that was driving forward.
-      debugVY = lastFollowVy * 4 / 5;
+      // Hold the last full-speed direction through a brief IR dropout.
+      debugVX = lastFollowVx;
+      debugVY = lastFollowVy;
       driveWithGyro(debugVY, debugVX);
-      resetFollowRamp(debugVY, debugVX);
       reportIrState(F("GRACE"));
       return;
     }
 
     searchForBall();
-    resetFollowRamp(debugVY, debugVX);
     reportIrState(F("BACKOFF"));
 
     return;
@@ -1179,12 +1225,16 @@ void followBall() {
   ballWasVisible =
     true;
 
-  const int targetVx = calculateBallStrafe(position);
+  int vx = calculateBallStrafe(position);
   const int sideError = abs(2500 - position);
-  // Mega int is 16-bit: promote before multiplying (170 * 2500 = 425000).
-  const int targetVy = (int32_t)BALL_FORWARD_SPEED * (2500 - sideError) / 2500;
-  int vy, vx;
-  rampFollowCommand(targetVy, targetVx, vy, vx);
+  // Mega int is 16-bit. Keep the intermediate in 32-bit arithmetic.
+  int vy = (int32_t)BALL_FORWARD_SPEED * (2500 - sideError) / 2500;
+  // Preserve the forward/sideways ratio while using full available speed.
+  const int vectorMax = max(abs(vy), abs(vx));
+  if (vectorMax > 0 && vectorMax < 255) {
+    vy = (int32_t)vy * 255 / vectorMax;
+    vx = (int32_t)vx * 255 / vectorMax;
+  }
   lastFollowVx = vx;
   lastFollowVy = vy;
 
@@ -1208,7 +1258,7 @@ int8_t motorTestIndex = -1;
 unsigned long motorTestStartedMs = 0;
 const unsigned long MOTOR_TEST_MS = 700;
 const int MOTOR_TEST_PWM = 100;
-const int FORWARD_TEST_PWM = 170;
+const int FORWARD_TEST_PWM = 255;
 bool forwardTestActive = false;
 unsigned long forwardTestStartedMs = 0;
 char commandLine[12] = {0};
@@ -1258,7 +1308,7 @@ void processSerialCommand(const char* command) {
     drive(FORWARD_TEST_PWM, 0, 0);
     forwardTestStartedMs = millis();
     forwardTestActive = true;
-    Serial.println(F("Pure forward test: vy=170 vx=0 yaw correction=0, auto-stop in 700 ms."));
+    Serial.println(F("Pure forward test: vy=255 vx=0 yaw correction=0, auto-stop in 700 ms."));
     printMotorDirections();
   } else if (strcmp(command, "g") == 0) {
     manualMode = true;
@@ -1356,8 +1406,13 @@ void setup() {
   tcsPixels.show();
   delay(120);
 
-  // Place all four sensors over green before powering the robot on.
-  calibrateTcsGreen();
+  tcsHardwareReady = initializeTcsSensors();
+  if (tcsHardwareReady && loadStoredTcsGreen()) {
+    Serial.println(F("Loaded GREEN calibration from EEPROM. AUTO will start after fresh TCS readings."));
+  } else {
+    Serial.println(F("No valid saved GREEN calibration. Place all four sensors on green."));
+    calibrateTcsGreen();
+  }
 
   // ----------------------------------------------------------
   // MPU
@@ -1463,7 +1518,6 @@ void loop() {
   serviceTCS();
 
   if (manualMode) {
-    resetFollowRamp(0, 0);
     if (forwardTestActive && millis() - forwardTestStartedMs >= MOTOR_TEST_MS) {
       stopAll();
       forwardTestActive = false;
