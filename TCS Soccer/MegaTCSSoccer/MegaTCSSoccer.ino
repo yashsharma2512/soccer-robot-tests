@@ -483,6 +483,7 @@ bool debugBallDetected = false;
 const int BALL_THRESHOLD = 1;  // Minimum derived HiTechnic AC strength.
 const unsigned long IR_READ_INTERVAL_MS = 20;
 const uint8_t BALL_CONFIRM_READS = 2;
+const uint8_t BALL_MISS_READS = 2;
 const unsigned long BALL_LOST_GRACE_MS = 120;
 const unsigned long BALL_FILTER_RESET_MS = 200;
 const uint8_t IR_FAULT_READS = 5;
@@ -495,9 +496,11 @@ int lastPosition = 2500;
 unsigned long lastIRReadMs = 0;
 unsigned long lastBallSeenMs = 0;
 uint8_t validBallReads = 0;
+uint8_t missedBallReads = 0;
 uint8_t irFailedReads = 0;
 bool sampledBallDetected = false;
 int lastFollowVx = 0;
+int lastFollowVy = 0;
 
 // ============================================================
 // BALL FOLLOW SPEEDS
@@ -505,9 +508,17 @@ int lastFollowVx = 0;
 
 const int BALL_FORWARD_SPEED = 170;
 const int BALL_STRAFE_SPEED = 170;
-const int BALL_STRAFE_MIN = 55;
-const int CENTER_DEADZONE_ENTER = 350;
-const int CENTER_DEADZONE_EXIT = 180;
+const int BALL_STRAFE_MIN = 40;
+const int CENTER_DEADZONE_ENTER = 550;
+const int CENTER_DEADZONE_EXIT = 300;
+const unsigned long FOLLOW_RAMP_INTERVAL_MS = 20;
+const int FOLLOW_FORWARD_STEP = 25;
+const int FOLLOW_STRAFE_STEP = 18;
+int followCommandVy = 0;
+int followCommandVx = 0;
+unsigned long lastFollowRampMs = 0;
+bool followRampActive = false;
+int debugYawCorrection = 0;
 
 // ============================================================
 // SEARCH SETTINGS
@@ -533,12 +544,17 @@ bool ballWasVisible = false;
 #define REG_GYRO_ZOUT_H 0x47
 
 const float GYRO_SENS = 131.0;
+const unsigned long GYRO_READ_INTERVAL_MS = 10;  // 100 Hz leaves I2C time for TCS and IR.
+const unsigned long GYRO_STALE_MS = 100;
 
 // ============================================================
 // GYRO
 // ============================================================
 
 float gyroZBiasRaw = 0.0;
+bool gyroReady = false;
+unsigned long lastGoodGyroMs = 0;
+uint16_t gyroReadFailures = 0;
 
 float currentYaw = 0.0;
 float targetYaw = 0.0;
@@ -552,6 +568,7 @@ unsigned long lastYawUpdateMs = 0;
 float YAW_KP = 2.5;
 
 const int MAX_YAW_CORRECTION = 80;
+const float YAW_DEADBAND_DEGREES = 2.0f;
 
 // ============================================================
 // MPU WRITE
@@ -573,23 +590,24 @@ void mpuWriteReg(
 // READ GYRO Z
 // ============================================================
 
-int16_t readGyroZRaw() {
-
+bool readGyroZRaw(int16_t &raw) {
+  Wire.clearWireTimeoutFlag();
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(REG_GYRO_ZOUT_H);
-  Wire.endTransmission(false);
-
-  Wire.requestFrom(MPU_ADDR, 2);
-
-  if (Wire.available() >= 2) {
-
-    uint8_t highByte = Wire.read();
-    uint8_t lowByte = Wire.read();
-
-    return (int16_t)((highByte << 8) | lowByte);
+  const uint8_t txStatus = Wire.endTransmission(false);
+  if (txStatus == 0 && !Wire.getWireTimeoutFlag() &&
+      Wire.requestFrom(uint8_t(MPU_ADDR), uint8_t(2)) == 2 &&
+      !Wire.getWireTimeoutFlag()) {
+    const uint8_t highByte = Wire.read();
+    const uint8_t lowByte = Wire.read();
+    int32_t signedValue = (uint16_t(highByte) << 8) | lowByte;
+    if (signedValue >= 32768) signedValue -= 65536;
+    raw = int16_t(signedValue);
+    return true;
   }
-
-  return 0;
+  while (Wire.available()) Wire.read();
+  if (gyroReadFailures < 65535) ++gyroReadFailures;
+  return false;
 }
 
 // ============================================================
@@ -623,6 +641,7 @@ void mpuInit() {
 // ============================================================
 
 void calibrateGyro() {
+  gyroReady = false;
 
   Serial.println("================================");
   Serial.println("GYRO CALIBRATION");
@@ -634,6 +653,7 @@ void calibrateGyro() {
   const int samples = 800;
 
   long sum = 0;
+  int validSamples = 0;
 
   for (
     int i = 0;
@@ -641,16 +661,32 @@ void calibrateGyro() {
     i++
   ) {
 
-    sum += readGyroZRaw();
+    int16_t raw;
+    if (readGyroZRaw(raw)) {
+      sum += raw;
+      ++validSamples;
+    }
 
     delay(3);
   }
 
-  gyroZBiasRaw =
-    (float)sum / samples;
+  if (validSamples < samples * 3 / 4) {
+    Serial.print(F("Gyro calibration failed: valid samples="));
+    Serial.print(validSamples);
+    Serial.print('/');
+    Serial.println(samples);
+    Serial.println(F("Heading correction disabled; ball tracking continues. Send c to retry."));
+    return;
+  }
+
+  gyroZBiasRaw = (float)sum / validSamples;
+  gyroReady = true;
+  lastGoodGyroMs = millis();
 
   Serial.print("Gyro Z bias = ");
   Serial.println(gyroZBiasRaw);
+  Serial.print(F("Valid gyro samples = "));
+  Serial.println(validSamples);
 
   Serial.println("Calibration complete.");
   Serial.println();
@@ -661,11 +697,11 @@ void calibrateGyro() {
 // ============================================================
 
 void updateYaw() {
+  if (!gyroReady) return;
+  const unsigned long now = millis();
+  if (now - lastYawUpdateMs < GYRO_READ_INTERVAL_MS) return;
 
-  unsigned long now = millis();
-
-  float dt =
-    (now - lastYawUpdateMs) / 1000.0;
+  const float dt = (now - lastYawUpdateMs) / 1000.0f;
 
   lastYawUpdateMs = now;
 
@@ -676,8 +712,9 @@ void updateYaw() {
     return;
   }
 
-  int16_t raw =
-    readGyroZRaw();
+  int16_t raw;
+  if (!readGyroZRaw(raw)) return;
+  lastGoodGyroMs = now;
 
   float gyroZ =
     (raw - gyroZBiasRaw) / GYRO_SENS;
@@ -701,8 +738,14 @@ float getYawError() {
 
 int getYawCorrection() {
 
+  if (!gyroReady || millis() - lastGoodGyroMs > GYRO_STALE_MS) return 0;
+
   float error =
     getYawError();
+
+  // Gyro noise near the saved heading should not shuffle the wheels.
+  if (fabsf(error) <= YAW_DEADBAND_DEGREES) return 0;
+  error -= error > 0 ? YAW_DEADBAND_DEGREES : -YAW_DEADBAND_DEGREES;
 
   float correction =
     YAW_KP * error;
@@ -865,6 +908,8 @@ void driveWithGyro(
   int correction =
     getYawCorrection();
 
+  debugYawCorrection = correction;
+
   drive(
     vy,
     vx,
@@ -926,13 +971,18 @@ bool readBall(
   irLastStrength = strength;
 
   if (!readOK || direction == 0 || strength < BALL_THRESHOLD) {
-    validBallReads = 0;
-    sampledBallDetected = false;
-    debugBallDetected = false;
+    if (missedBallReads < BALL_MISS_READS) ++missedBallReads;
+    if (missedBallReads >= BALL_MISS_READS) {
+      validBallReads = 0;
+      sampledBallDetected = false;
+    }
+    debugBallDetected = sampledBallDetected;
     position = lastPosition;
     debugBallPosition = position;
-    return false;
+    return sampledBallDetected;
   }
+
+  missedBallReads = 0;
 
   // Direction 1 is left, 5 is front, 9 is right. Smooth at the fixed
   // 20 ms sample rate, then reset quickly when the ball reappears elsewhere.
@@ -972,6 +1022,14 @@ void reportIrState(const __FlashStringHelper *state) {
   Serial.print(debugVX);
   Serial.print(F(" vy="));
   Serial.print(debugVY);
+  Serial.print(F(" w="));
+  Serial.print(debugYawCorrection);
+  Serial.print(F(" yaw="));
+  Serial.print(currentYaw, 1);
+  Serial.print(F(" gyro="));
+  Serial.print(gyroReady ? F("OK") : F("OFF"));
+  Serial.print(F(" gyroErrors="));
+  Serial.print(gyroReadFailures);
   Serial.print(F(" lineEvents="));
   Serial.print(lineEscapeEvents);
   Serial.print(F(" tcsWaitEvents="));
@@ -999,6 +1057,33 @@ int calculateBallStrafe(
         BALL_STRAFE_MIN, BALL_STRAFE_SPEED),
     BALL_STRAFE_MIN, BALL_STRAFE_SPEED);
   return error < 0 ? -speed : speed;
+}
+
+void resetFollowRamp(int vy, int vx) {
+  followCommandVy = vy;
+  followCommandVx = vx;
+  followRampActive = false;
+}
+
+void rampFollowCommand(int targetVy, int targetVx, int &vy, int &vx) {
+  const unsigned long now = millis();
+  if (!followRampActive) {
+    lastFollowRampMs = now - FOLLOW_RAMP_INTERVAL_MS;
+    followRampActive = true;
+  }
+  unsigned long steps = (now - lastFollowRampMs) / FOLLOW_RAMP_INTERVAL_MS;
+  if (steps > 0) {
+    if (steps > 4) steps = 4;  // No large jump after an I2C delay.
+    const int forwardLimit = int(steps) * FOLLOW_FORWARD_STEP;
+    const int strafeLimit = int(steps) * FOLLOW_STRAFE_STEP;
+    followCommandVy += constrain(targetVy - followCommandVy,
+                                 -forwardLimit, forwardLimit);
+    followCommandVx += constrain(targetVx - followCommandVx,
+                                 -strafeLimit, strafeLimit);
+    lastFollowRampMs = now;
+  }
+  vy = followCommandVy;
+  vx = followCommandVx;
 }
 
 // ============================================================
@@ -1037,12 +1122,17 @@ void followBall() {
   debugBallPosition = position;
 
   if (!tcsReady) {
+    debugVX = 0;
+    debugVY = 0;
+    debugYawCorrection = 0;
+    resetFollowRamp(0, 0);
     if (tcsWaitEvents < 65535) ++tcsWaitEvents;
     reportIrState(F("TCS_WAIT"));
     return;
   }
 
   if (lineEscape) {
+    resetFollowRamp(debugVY, debugVX);
     if (lineEscapeEvents < 65535) ++lineEscapeEvents;
     reportIrState(F("LINE_ESCAPE"));
     return;
@@ -1052,6 +1142,8 @@ void followBall() {
     stopAll();
     debugVX = 0;
     debugVY = 0;
+    debugYawCorrection = 0;
+    resetFollowRamp(0, 0);
     reportIrState(F("IR_FAULT"));
     return;
   }
@@ -1069,13 +1161,16 @@ void followBall() {
 
     if (millis() - ballLostTime < BALL_LOST_GRACE_MS) {
       debugVX = lastFollowVx / 2;
-      debugVY = 0;
+      // A brief IR dropout must not brake a robot that was driving forward.
+      debugVY = lastFollowVy * 4 / 5;
       driveWithGyro(debugVY, debugVX);
+      resetFollowRamp(debugVY, debugVX);
       reportIrState(F("GRACE"));
       return;
     }
 
     searchForBall();
+    resetFollowRamp(debugVY, debugVX);
     reportIrState(F("BACKOFF"));
 
     return;
@@ -1084,11 +1179,14 @@ void followBall() {
   ballWasVisible =
     true;
 
-  const int vx = calculateBallStrafe(position);
+  const int targetVx = calculateBallStrafe(position);
   const int sideError = abs(2500 - position);
   // Mega int is 16-bit: promote before multiplying (170 * 2500 = 425000).
-  const int vy = (int32_t)BALL_FORWARD_SPEED * (2500 - sideError) / 2500;
+  const int targetVy = (int32_t)BALL_FORWARD_SPEED * (2500 - sideError) / 2500;
+  int vy, vx;
+  rampFollowCommand(targetVy, targetVx, vy, vx);
   lastFollowVx = vx;
+  lastFollowVy = vy;
 
   debugBallPosition = position;
   debugVX = vx;
@@ -1365,6 +1463,7 @@ void loop() {
   serviceTCS();
 
   if (manualMode) {
+    resetFollowRamp(0, 0);
     if (forwardTestActive && millis() - forwardTestStartedMs >= MOTOR_TEST_MS) {
       stopAll();
       forwardTestActive = false;
