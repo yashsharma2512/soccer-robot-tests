@@ -1282,6 +1282,7 @@ void printCommands() {
   Serial.println(F("Commands: a=AUTO, s=STOP, c=gyro recalibrate, g=green recalibrate"));
   Serial.println(F("l=show TCS readings, p=show directions, d1..d4=flip and save FL/FR/BL/BR"));
   Serial.println(F("f=test all four motors forward for 700 ms; t1f..t4f or t1r..t4r=test one motor"));
+  Serial.println(F("After g calibration, motor tests are available in MANUAL."));
 }
 
 void processSerialCommand(const char* command) {
@@ -1320,7 +1321,15 @@ void processSerialCommand(const char* command) {
     motorTestIndex = -1;
     stopAll();
     calibrateTcsGreen();
-    Serial.println(F("Send a to resume AUTO."));
+    Serial.println(F("--- CALIBRATION / MOTOR TEST MODE ---"));
+    Serial.println(F("Robot remains stopped in MANUAL. Lift wheels before testing."));
+    Serial.println(F("t1f/t1r = front left forward/reverse"));
+    Serial.println(F("t2f/t2r = front right forward/reverse"));
+    Serial.println(F("t3f/t3r = back left forward/reverse"));
+    Serial.println(F("t4f/t4r = back right forward/reverse"));
+    Serial.println(F("Each motor test runs for 700 ms at PWM 100."));
+    Serial.println(F("d1/d2/d3/d4 = flip and save a motor direction; p = show directions."));
+    Serial.println(F("g = recalibrate green; s = stop; a = resume AUTO."));
   } else if (strcmp(command, "c") == 0) {
     manualMode = true;
     motorTestIndex = -1;
