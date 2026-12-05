@@ -28,6 +28,8 @@ HiTechnic IR (`0x08`) and MPU (`0x68`) connect to the main I²C rails. The groun
 
 ## Startup and sensor check
 
+Serial Monitor: **115200 baud**, **New Line**. Startup reports each TCS channel, green calibration, HiTechnic IR and MPU I²C response, and gyro calibration status. During AUTO, the IR report includes direction, derived strength, all five detector values, yaw, gyro status, and errors. Live TCS reports cycle through one sensor every 250 ms, showing R, G, B, clear and GREEN/LINE status; NO DATA indicates an unavailable or stale reading. The NeoPixel is configured but has no status feedback. In MANUAL the TCS reports continue; IR and yaw reports resume in AUTO.
+
 1. On the first run, place all four sensors over green. The sketch calibrates green and saves the references in EEPROM. On later starts it loads valid stored references and skips green calibration. Keep the robot still while the gyro calibrates at each startup.
 2. AUTO begins after all four TCS sensors provide fresh readings. It pauses the drive if any reading drops out. The serial monitor says whether green values were loaded or newly calibrated.
 3. To replace the saved green values, place all four sensors over green, send `g` through Serial Monitor at **115200 baud** with **New Line**, then send `a` to resume AUTO. Calibration is saved only when all four sensors succeed. Send `s` and then `l` to inspect `GREEN` over turf and `LINE` over tape.
