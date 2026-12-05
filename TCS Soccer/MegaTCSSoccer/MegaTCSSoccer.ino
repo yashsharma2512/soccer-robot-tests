@@ -1399,6 +1399,43 @@ bool probeMainI2C(uint8_t address) {
   return Wire.endTransmission() == 0;
 }
 
+void printStartupIRTest() {
+  Serial.println(F("--- HITECHNIC IR STARTUP TEST ---"));
+  // Turn off mux channels so the main I2C bus can be tested independently.
+  if (!tcsSetMux(0)) {
+    Serial.println(F("TCA mux did not respond; IR test will still be attempted."));
+  }
+  Wire.clearWireTimeoutFlag();
+  Wire.beginTransmission(IR_ADDRESS);
+  Wire.write(IR_AC_DIRECTION_REGISTER);
+  const uint8_t tx = Wire.endTransmission();
+  uint8_t received = 0;
+  uint8_t data[6] = {};
+  if (tx == 0) received = Wire.requestFrom(IR_ADDRESS, uint8_t(6));
+  const bool timedOut = Wire.getWireTimeoutFlag();
+  if (received == 6 && !timedOut) {
+    for (uint8_t i = 0; i < 6; ++i) data[i] = Wire.read();
+  } else {
+    while (Wire.available()) Wire.read();
+  }
+  if (tx != 0 || received != 6 || timedOut || data[0] > 9) {
+    Serial.print(F("IR READ FAILED: I2C tx=")); Serial.print(tx);
+    Serial.print(F(" bytes=")); Serial.print(received);
+    Serial.print(F("/6 timeout=")); Serial.println(timedOut ? F("YES") : F("NO"));
+    Serial.println(F("Check power, SDA D20, SCL D21, common GND and address 0x08."));
+    return;
+  }
+  Serial.println(F("IR sensor: CONNECTED (AC mode)"));
+  Serial.print(F("Direction=")); Serial.print(data[0]);
+  Serial.print(F("  Detector strengths="));
+  for (uint8_t i = 1; i < 6; ++i) {
+    if (i > 1) Serial.print('/');
+    Serial.print(data[i]);
+  }
+  Serial.println();
+  if (data[0] == 0) Serial.println(F("Direction 0: no IR ball detected."));
+}
+
 // ============================================================
 // SETUP
 // ============================================================
@@ -1428,6 +1465,7 @@ void setup() {
   Wire.begin();
   Wire.setClock(100000);
   Wire.setWireTimeout(25000, true);
+  printStartupIRTest();
 
   // ----------------------------------------------------------
   // 16-LED GROUND ILLUMINATION
