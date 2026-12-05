@@ -1,5 +1,5 @@
 // Mega 2560 motor test. Serial Monitor: 115200 baud, New Line.
-// Keep motor power off during upload or reset. The bootloader can blink D13.
+// Keep motor power off during upload or reset.
 #include <EEPROM.h>
 
 #if !defined(__AVR_ATmega2560__)
@@ -7,7 +7,7 @@
 #endif
 
 // FL, FR, BL, BR. Each row is input A, input B.
-constexpr uint8_t motorPins[][2] = {{9, 7}, {5, 6}, {11, 13}, {10, 12}};
+constexpr uint8_t motorPins[][2] = {{2, 3}, {4, 5}, {6, 7}, {8, 9}};
 const char *const motorNames[] = {"FL", "FR", "BL", "BR"};
 constexpr uint8_t testPwm = 100;
 constexpr unsigned long pulseMs = 500;
