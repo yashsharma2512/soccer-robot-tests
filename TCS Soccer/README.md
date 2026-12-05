@@ -17,12 +17,12 @@ Follow the power and logic-level specifications for your breakout. The TCS34725 
 
 | Motor | Input A | Input B |
 | --- | --- | --- |
-| Front left | D9 | D7 |
-| Front right | D5 | D6 |
-| Back left | D11 | D13 |
-| Back right | D10 | D12 |
+| Front left | D2 | D3 |
+| Front right | D4 | D5 |
+| Back left | D6 | D7 |
+| Back right | D8 | D9 |
 
-Keep motor power off during upload and reset. The Mega bootloader can pulse D13. [Arduino bootloader source](https://github.com/arduino/ArduinoCore-avr/blob/master/bootloaders/stk500v2/stk500boot.c)
+Keep motor power off during upload and reset. These pins are also used by [MegaTCSMotorTest](MegaTCSMotorTest/MegaTCSMotorTest.ino). Motor directions saved in EEPROM are retained; check each wheel with the robot raised after rewiring.
 
 HiTechnic IR (`0x08`) and MPU (`0x68`) connect to the main I²C rails. The ground NeoPixel strip uses **D15**.
 
