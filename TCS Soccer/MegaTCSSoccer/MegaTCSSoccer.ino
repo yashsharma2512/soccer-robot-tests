@@ -1088,6 +1088,11 @@ void reportIrState(const __FlashStringHelper *state) {
   Serial.print(irLastDirection);
   Serial.print(F(" strength="));
   Serial.print(irLastStrength);
+  Serial.print(F(" sensors="));
+  for (uint8_t i = 1; i <= 5; ++i) {
+    if (i > 1) Serial.print('/');
+    Serial.print(rawSensor[i]);
+  }
   Serial.print(F(" tx="));
   Serial.print(irLastTxStatus);
   Serial.print(F(" rx="));
@@ -1366,6 +1371,34 @@ void serviceSerialCommands() {
   }
 }
 
+// Report one cached TCS reading at a time to limit serial blocking.
+// At 115200 baud a short line fits in the transmit buffer.
+void reportLiveTcs() {
+  static unsigned long lastReportMs = 0;
+  static uint8_t nextSensor = 0;
+  if (millis() - lastReportMs < 250 || Serial.availableForWrite() < 63) return;
+  lastReportMs = millis();
+  const uint8_t i = nextSensor;
+  nextSensor = (nextSensor + 1) % tcsCount;
+  const TcsReading &r = tcsLive[i];
+  const bool fresh = r.available && millis() - r.lastUpdate <= TCS_MAX_AGE_MS;
+  char line[63];
+  if (!fresh) {
+    snprintf(line, sizeof(line), "TCS %s CH%u NO DATA", tcsNames[i], tcsChannels[i]);
+  } else {
+    const char *state = !tcsCalibrationComplete ? "UNCAL" : (r.white ? "LINE" : "GREEN");
+    snprintf(line, sizeof(line), "TCS %s CH%u R%u G%u B%u C%u %s",
+             tcsNames[i], tcsChannels[i], r.color.red, r.color.green,
+             r.color.blue, r.color.clear, state);
+  }
+  Serial.println(line);
+}
+
+bool probeMainI2C(uint8_t address) {
+  Wire.beginTransmission(address);
+  return Wire.endTransmission() == 0;
+}
+
 // ============================================================
 // SETUP
 // ============================================================
@@ -1421,6 +1454,20 @@ void setup() {
   mpuInit();
 
   calibrateGyro();
+
+  Serial.println(F("--- STARTUP SENSOR STATUS ---"));
+  Serial.print(F("TCA9548A and four TCS sensors: "));
+  Serial.println(tcsHardwareReady ? F("READY") : F("NOT READY - see channel results above"));
+  Serial.print(F("Green calibration: "));
+  Serial.println(tcsCalibrationComplete ? F("READY") : F("NOT READY"));
+  Serial.print(F("HiTechnic IR I2C: "));
+  Serial.println(probeMainI2C(IR_ADDRESS) ? F("RESPONDING") : F("NOT RESPONDING"));
+  Serial.print(F("MPU6050 I2C: "));
+  Serial.println(probeMainI2C(MPU_ADDR) ? F("RESPONDING") : F("NOT RESPONDING"));
+  Serial.print(F("Gyro calibration: "));
+  Serial.println(gyroReady ? F("READY") : F("FAILED - heading correction off"));
+  Serial.println(F("NeoPixel: configured on D15 (no status feedback)"));
+  Serial.println(F("Live sensor values follow once readings are available."));
 
   // ----------------------------------------------------------
   // HEADING
@@ -1516,6 +1563,7 @@ void setup() {
 void loop() {
   serviceSerialCommands();
   serviceTCS();
+  reportLiveTcs();
 
   if (manualMode) {
     if (forwardTestActive && millis() - forwardTestStartedMs >= MOTOR_TEST_MS) {
