@@ -1,5 +1,6 @@
 // vvsK Mega 2560. MPU on the main I2C bus: SDA D20, SCL D21, address 0x68.
-// Serial Monitor: 115200, New Line. Keep chassis still until "Ready".
+// Face the direction of travel before power-up. Keep still during calibration.
+// Drives automatically after calibration. Optional Serial Monitor: 115200, New Line.
 #include <EEPROM.h>
 #include <Wire.h>
 #include <MPU6050_light.h>
@@ -166,18 +167,22 @@ void setup() {
   Wire.begin();
   Wire.setClock(100000);
   Wire.setWireTimeout(25000, true);
-  Serial.println(F("Keep still for gyro calibration."));
+  Serial.println(F("Keep still. Heading drive starts after gyro calibration."));
   delay(1000);
   if (mpu.begin(0, 0) || Wire.getWireTimeoutFlag()) gyroFault();
   mpu.calcOffsets(true, false);
   sampleYaw();
   targetYaw = lockedYaw = mpu.getAngleZ();
-  Serial.println(F("Ready. 1-4 FL/FR/BL/BR forward, 5-8 reverse."));
+  aligning = true;
+  motion = 'g';
+  Serial.println(F("AUTO: startup heading locked. Send s to stop."));
+  Serial.println(F("When stopped: 1-4 FL/FR/BL/BR forward, 5-8 reverse."));
   Serial.println(F("h: lock current facing. g: align then drive continuously. s: stop."));
   Serial.println(F("w/b forward/back, a/d left/right, q/e turn. p yaw, s stop. 500 ms pulses."));
 }
 
 void loop() {
+  readCommands();
   unsigned long now = millis();
   if (motion && motion != 'g' && now - startedMs >= pulseMs) {
     stopMotors();
@@ -192,5 +197,4 @@ void loop() {
     reportedMs = now;
     report();
   }
-  readCommands();
 }
