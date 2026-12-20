@@ -15,15 +15,7 @@
 #error Select Arduino Mega or Mega 2560 with the ATmega2560 processor.
 #endif
 
-struct ApdsColor {
-  uint16_t clear;
-  uint16_t red;
-  uint16_t green;
-  uint16_t blue;
-  bool saturated;
-};
-
-enum class ColorRead : uint8_t { Ready, Waiting, Failed };
+#include "VvskFloor.h"
 
 // Mega hardware I2C pins: SDA D20, SCL D21.
 #define I2C_SDA 20
@@ -100,345 +92,6 @@ bool saveMotorDirections(uint8_t reverseMask) {
   EEPROM.update(1, reverseMask);
   EEPROM.update(0, 0xA5);
   applyMotorDirections(reverseMask);
-  return true;
-}
-
-
-// APDS9960 x4 on a TCA9548A. The ground strip is on Mega D15.
-constexpr uint8_t TCA_ADDR = 0x70;
-constexpr uint8_t APDS_ADDR = 0x39;
-constexpr uint8_t APDS_ENABLE_REG = 0x80;
-constexpr uint8_t APDS_ATIME_REG = 0x81;
-constexpr uint8_t APDS_CONTROL_REG = 0x8F;
-constexpr uint8_t APDS_ID_REG = 0x92;
-constexpr uint8_t APDS_STATUS_REG = 0x93;
-constexpr uint8_t APDS_COLOR_REG = 0x94;
-constexpr uint8_t APDS_AVALID = 0x01;
-constexpr uint8_t APDS_CPSAT = 0x80;
-constexpr uint8_t APDS_PON = 0x01;
-constexpr uint8_t APDS_AEN = 0x02;
-
-constexpr uint8_t APDS_ATIME = 0xFC;  // Four 2.78 ms integration steps.
-constexpr uint8_t APDS_GAIN = 0x01;   // 4x. Use 0x00 for 1x if readings clip.
-constexpr uint8_t APDS_LIGHT_BRIGHTNESS = 255;
-constexpr uint8_t APDS_CAL_SAMPLES = 4;
-constexpr unsigned long APDS_CAL_SPACING_MS = ((256UL - APDS_ATIME) * 278 + 99) / 100 + 5;
-constexpr uint32_t APDS_FULL_SCALE = (256UL - APDS_ATIME) * 1025UL;
-constexpr uint16_t APDS_SATURATION = APDS_FULL_SCALE < 65535UL ? APDS_FULL_SCALE : 65535UL;
-constexpr unsigned long APDS_POLL_INTERVAL_US = 2500;
-constexpr unsigned long APDS_MAX_AGE_MS = 60;
-constexpr float APDS_GREEN_TOLERANCE = 0.08f;
-constexpr float APDS_MIN_BRIGHTNESS_RATIO = 0.30f;
-constexpr float APDS_MAX_BRIGHTNESS_RATIO = 3.00f;
-constexpr int LINE_ESCAPE_SPEED = 165;
-
-const uint8_t apdsChannels[] = {3, 2, 1, 0};
-const char *const apdsNames[] = {"FRONT", "LEFT", "BACK", "RIGHT"};
-constexpr uint8_t apdsCount = sizeof(apdsChannels);
-Adafruit_NeoPixel apdsPixels(16, 15, NEO_GRB + NEO_KHZ800);
-
-struct GreenReference {
-  float red;
-  float green;
-  float blue;
-  float clear;
-};
-
-struct ApdsReading {
-  ApdsColor color;
-  unsigned long lastUpdate;
-  bool available;
-  bool white;
-};
-
-GreenReference apdsGreen[apdsCount];
-ApdsReading apdsLive[apdsCount];
-bool apdsHardwareReady = false;
-bool apdsCalibrationComplete = false;
-uint8_t apdsRoundRobinIndex = 0;
-unsigned long lastApdsPollUs = 0;
-
-bool apdsSetMux(uint8_t mask) {
-  Wire.beginTransmission(TCA_ADDR);
-  Wire.write(mask);
-  return Wire.endTransmission() == 0;
-}
-
-bool apdsWriteRegister(uint8_t reg, uint8_t value) {
-  Wire.beginTransmission(APDS_ADDR);
-  Wire.write(reg);
-  Wire.write(value);
-  return Wire.endTransmission() == 0;
-}
-
-bool apdsReadRegisters(uint8_t reg, uint8_t *data, uint8_t count) {
-  Wire.beginTransmission(APDS_ADDR);
-  Wire.write(reg);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(APDS_ADDR, count) != count) {
-    while (Wire.available()) Wire.read();
-    return false;
-  }
-  for (uint8_t i = 0; i < count; ++i) data[i] = uint8_t(Wire.read());
-  return true;
-}
-
-bool apdsStartContinuous() {
-  // Disable gesture/proximity. Enable only power and the colour engine.
-  if (!apdsWriteRegister(0x80, 0) || !apdsWriteRegister(0xAB, 0) ||
-      !apdsWriteRegister(0x81, APDS_ATIME) || !apdsWriteRegister(0x8F, APDS_GAIN) ||
-      !apdsWriteRegister(0x8D, 0x60) || !apdsWriteRegister(0x90, 0x41) ||
-      !apdsWriteRegister(0x9F, 0) || !apdsWriteRegister(0x80, 1)) return false;
-  delay(10);
-  if (!apdsWriteRegister(0x80, 3)) return false;
-  uint8_t enabled = 0, integration = 0, gain = 0;
-  return apdsReadRegisters(0x80, &enabled, 1) && enabled == 3 &&
-         apdsReadRegisters(0x81, &integration, 1) && integration == APDS_ATIME &&
-         apdsReadRegisters(0x8F, &gain, 1) && gain == APDS_GAIN;
-}
-
-bool initializeApdsSensors() {
-  if (!apdsSetMux(0)) {
-    Serial.println(F("TCA9548A unavailable at 0x70."));
-    return false;
-  }
-  bool ready = true;
-  for (uint8_t i = 0; i < apdsCount; ++i) {
-    apdsLive[i].available = false;
-    Serial.print(apdsNames[i]);
-    Serial.print(F(" CH"));
-    Serial.print(apdsChannels[i]);
-    uint8_t id = 0;
-    const bool selected = apdsSetMux(uint8_t(1U << apdsChannels[i]));
-    const bool readId = selected && apdsReadRegisters(APDS_ID_REG, &id, 1);
-    // The robot's APDS modules previously reported 0x9E.
-    const bool supported = id == 0xAB || id == 0x9C || id == 0x9E;
-    const bool started = readId && supported && apdsStartContinuous();
-    if (readId) {
-      Serial.print(F(" ID=0x"));
-      Serial.print(id, HEX);
-    }
-    Serial.println(started ? F(" ready") : F(" APDS initialization failed"));
-    if (!started) ready = false;
-  }
-  return apdsSetMux(0) && ready;
-}
-
-uint16_t apdsWord(const uint8_t *bytes) {
-  return uint16_t(bytes[0]) | (uint16_t(bytes[1]) << 8);
-}
-
-ColorRead apdsReadColor(uint8_t sensor, ApdsColor &color) {
-  const bool selected = apdsSetMux(uint8_t(1U << apdsChannels[sensor]));
-  uint8_t status = 0;
-  uint8_t bytes[8];
-  bool ok = selected && apdsReadRegisters(APDS_STATUS_REG, &status, 1);
-  const bool hasSample = ok && (status & APDS_AVALID);
-  if (hasSample) ok = apdsReadRegisters(APDS_COLOR_REG, bytes, sizeof(bytes));
-  if (ok && (status & APDS_CPSAT)) {
-    Wire.beginTransmission(APDS_ADDR);
-    Wire.write(uint8_t(0xE6));  // Clear the latched saturation bit for the next sample.
-    ok = Wire.endTransmission() == 0;
-  }
-  const bool deselected = apdsSetMux(0);
-  if (!ok || !deselected) return ColorRead::Failed;
-  if (!hasSample) return ColorRead::Waiting;
-
-  color.clear = apdsWord(bytes);
-  color.red = apdsWord(bytes + 2);
-  color.green = apdsWord(bytes + 4);
-  color.blue = apdsWord(bytes + 6);
-  color.saturated = (status & APDS_CPSAT) || color.clear >= APDS_SATURATION ||
-                    color.red >= APDS_SATURATION || color.green >= APDS_SATURATION ||
-                    color.blue >= APDS_SATURATION;
-  return ColorRead::Ready;
-}
-
-bool apdsMatchesGreen(uint8_t sensor, const ApdsColor &color) {
-  if (color.clear == 0 || color.saturated) return false;
-  const GreenReference &reference = apdsGreen[sensor];
-  const float brightnessRatio = color.clear / reference.clear;
-  if (brightnessRatio < APDS_MIN_BRIGHTNESS_RATIO || brightnessRatio > APDS_MAX_BRIGHTNESS_RATIO) {
-    return false;
-  }
-  const float total = float(color.red) + color.green + color.blue;
-  if (total == 0) return false;
-  const float redDifference = color.red / total - reference.red;
-  const float greenDifference = color.green / total - reference.green;
-  const float blueDifference = color.blue / total - reference.blue;
-  const float distanceSquared = redDifference * redDifference + greenDifference * greenDifference +
-                                blueDifference * blueDifference;
-  return distanceSquared <= APDS_GREEN_TOLERANCE * APDS_GREEN_TOLERANCE;
-}
-
-void serviceAPDS() {
-  const unsigned long now = micros();
-  if (!apdsHardwareReady || now - lastApdsPollUs < APDS_POLL_INTERVAL_US) return;
-  lastApdsPollUs = now;
-  const uint8_t sensor = apdsRoundRobinIndex;
-  apdsRoundRobinIndex = (sensor + 1) % apdsCount;
-  ApdsReading &reading = apdsLive[sensor];
-  const ColorRead result = apdsReadColor(sensor, reading.color);
-  if (result == ColorRead::Failed) reading.available = false;
-  // A poll can occur before the next conversion. Retain the last sample until it expires.
-  if (result == ColorRead::Ready) {
-    reading.available = true;
-    reading.white = apdsCalibrationComplete && !apdsMatchesGreen(sensor, reading.color);
-    reading.lastUpdate = millis();
-  }
-}
-
-bool apdsReadingsReady() {
-  if (!apdsCalibrationComplete) return false;
-  const unsigned long now = millis();
-  for (uint8_t i = 0; i < apdsCount; ++i) {
-    if (!apdsLive[i].available || now - apdsLive[i].lastUpdate > APDS_MAX_AGE_MS) return false;
-  }
-  return true;
-}
-
-void calibrateApdsGreen() {
-  stopAll();
-  apdsCalibrationComplete = false;
-  apdsHardwareReady = initializeApdsSensors();
-  if (!apdsHardwareReady) {
-    Serial.println(F("GREEN calibration unavailable. Check all four APDS sensors and send g."));
-    return;
-  }
-
-  Serial.println(F("Calibrating GREEN. Keep all four sensors over the green field."));
-  bool complete = true;
-  for (uint8_t sensor = 0; sensor < apdsCount; ++sensor) {
-    GreenReference sum = {};
-    uint8_t accepted = 0;
-    for (uint8_t sample = 0; sample < APDS_CAL_SAMPLES; ++sample) {
-      delay(APDS_CAL_SPACING_MS);
-      ApdsColor color;
-      if (apdsReadColor(sensor, color) != ColorRead::Ready || color.clear == 0 || color.saturated) continue;
-      const float total = float(color.red) + color.green + color.blue;
-      if (total == 0) continue;
-      sum.red += color.red / total;
-      sum.green += color.green / total;
-      sum.blue += color.blue / total;
-      sum.clear += color.clear;
-      ++accepted;
-    }
-    Serial.print(apdsNames[sensor]);
-    if (accepted < 2) {
-      Serial.println(F(" calibration failed. Check light level and sensor connection."));
-      complete = false;
-      continue;
-    }
-    apdsGreen[sensor] = {sum.red / accepted, sum.green / accepted,
-                        sum.blue / accepted, sum.clear / accepted};
-    Serial.print(F(" green clear reference="));
-    Serial.println(apdsGreen[sensor].clear, 1);
-  }
-  apdsCalibrationComplete = complete;
-  Serial.println(complete ? F("GREEN calibration complete.") : F("GREEN calibration failed. AUTO held."));
-}
-
-void printApdsReadings() {
-  const unsigned long now = millis();
-  for (uint8_t i = 0; i < apdsCount; ++i) {
-    Serial.print(apdsNames[i]);
-    Serial.print(F(" CH"));
-    Serial.print(apdsChannels[i]);
-    const ApdsReading &reading = apdsLive[i];
-    if (!reading.available || now - reading.lastUpdate > APDS_MAX_AGE_MS) {
-      Serial.println(F(" NO DATA"));
-      continue;
-    }
-    Serial.print(F(" R="));
-    Serial.print(reading.color.red);
-    Serial.print(F(" G="));
-    Serial.print(reading.color.green);
-    Serial.print(F(" B="));
-    Serial.print(reading.color.blue);
-    Serial.print(F(" C="));
-    Serial.print(reading.color.clear);
-    if (!apdsCalibrationComplete) {
-      Serial.println(F(" UNCALIBRATED"));
-    } else {
-      Serial.println(reading.white ? F(" LINE") : F(" GREEN"));
-    }
-  }
-}
-
-// ------------------------------------------------------------
-// White-line escape
-// ------------------------------------------------------------
-
-bool anyWhiteLine() {
-
-  for (uint8_t i = 0; i < 4; i++) {
-
-    if (apdsLive[i].available &&
-        apdsLive[i].white &&
-        (millis() - apdsLive[i].lastUpdate <= APDS_MAX_AGE_MS)) {
-
-      return true;
-    }
-  }
-
-  return false;
-}
-
-bool handleWhiteLineEscape() {
-
-  if (!apdsHardwareReady) return false;
-  if (!anyWhiteLine()) return false;
-
-  int vy = 0;
-  int vx = 0;
-
-  // FRONT white -> go BACKWARD.
-  if (apdsLive[0].available &&
-      apdsLive[0].white) {
-    vy -= LINE_ESCAPE_SPEED;
-  }
-
-  // BACK white -> go FORWARD.
-  if (apdsLive[2].available &&
-      apdsLive[2].white) {
-    vy += LINE_ESCAPE_SPEED;
-  }
-
-  // LEFT white -> go RIGHT.
-  if (apdsLive[1].available &&
-      apdsLive[1].white) {
-    vx += LINE_ESCAPE_SPEED;
-  }
-
-  // RIGHT white -> go LEFT.
-  if (apdsLive[3].available &&
-      apdsLive[3].white) {
-    vx -= LINE_ESCAPE_SPEED;
-  }
-
-  vy = constrain(
-    vy,
-    -LINE_ESCAPE_SPEED,
-    LINE_ESCAPE_SPEED
-  );
-
-  vx = constrain(
-    vx,
-    -LINE_ESCAPE_SPEED,
-    LINE_ESCAPE_SPEED
-  );
-
-  // If opposite sensors cancel, use backward escape.
-  if (vy == 0 && vx == 0) {
-    vy = -LINE_ESCAPE_SPEED;
-  }
-
-  debugVX = vx;
-  debugVY = vy;
-
-  // Translation ONLY. No rotation.
-  driveWithGyro(vy, vx);
-
   return true;
 }
 
@@ -674,7 +327,7 @@ void updateYaw() {
 
 float getYawError() {
 
-  return currentYaw - targetYaw;
+  return VvskSettings::wrap(currentYaw - targetYaw);
 }
 
 // ============================================================
@@ -841,8 +494,6 @@ void driveWithGyro(
   int vy,
   int vx
 ) {
-
-  updateYaw();
 
   int correction =
     getYawCorrection();
@@ -1057,7 +708,11 @@ void followBall() {
   // GREEN is learned automatically; anything else is WHITE.
   // Escape uses translation only (w = 0).
 
-  if (handleWhiteLineEscape()) {
+  int escapeForward, escapeRight;
+  if (floorEscape(escapeForward, escapeRight)) {
+    debugVX = escapeRight;
+    debugVY = escapeForward;
+    driveWithGyro(escapeForward, escapeRight);
     return;
   }
 
@@ -1135,7 +790,7 @@ void printMotorDirections() {
 }
 
 void printCommands() {
-  Serial.println(F("Commands: a=AUTO, s=STOP, c=gyro recalibrate, g=green recalibrate"));
+  Serial.println(F("Commands: a=AUTO, s=STOP, c=gyro recalibrate, g/v=green recalibrate, h=save facing"));
   Serial.println(F("l=show APDS readings, p=show directions, d1..d4=flip and save FL/FR/BL/BR"));
   Serial.println(F("i=show IR raw/signal and ball position, k=calibrate IR ambient"));
   Serial.println(F("t1f..t4f or t1r..t4r=test one motor for 700 ms"));
@@ -1165,7 +820,13 @@ void processSerialCommand(const char* command) {
     motorTestIndex = -1;
     calibrateIrAmbient();
     Serial.println(F("Send a to resume AUTO."));
-  } else if (strcmp(command, "g") == 0) {
+  } else if (strcmp(command, "h") == 0) {
+    manualMode = true;
+    motorTestIndex = -1;
+    stopAll();
+    targetYaw = VvskSettings::wrap(currentYaw);
+    Serial.println(VvskSettings::saveHeading(targetYaw) ? F("Heading saved. Send a for AUTO.") : F("Heading EEPROM save failed."));
+  } else if (strcmp(command, "g") == 0 || strcmp(command, "v") == 0) {
     manualMode = true;
     motorTestIndex = -1;
     stopAll();
@@ -1176,8 +837,6 @@ void processSerialCommand(const char* command) {
     motorTestIndex = -1;
     stopAll();
     calibrateGyro();
-    currentYaw = 0.0f;
-    targetYaw = 0.0f;
     lastYawUpdateMs = millis();
     Serial.println(F("Send a to resume AUTO."));
   } else if (command[0] == 'd' && command[1] >= '1' &&
@@ -1255,14 +914,7 @@ void setup() {
   // 16-LED GROUND ILLUMINATION
   // ----------------------------------------------------------
 
-  apdsPixels.begin();
-  apdsPixels.setBrightness(APDS_LIGHT_BRIGHTNESS);
-  apdsPixels.fill(apdsPixels.Color(255, 255, 255));
-  apdsPixels.show();
-  delay(120);
-
-  // Place all four sensors over green before powering the robot on.
-  calibrateApdsGreen();
+  beginFloor();
 
   // ----------------------------------------------------------
   // MPU
@@ -1278,7 +930,7 @@ void setup() {
   // ----------------------------------------------------------
 
   currentYaw = 0.0;
-  targetYaw = 0.0;
+  targetYaw = VvskSettings::startupHeading();
 
   lastYawUpdateMs =
     millis();
@@ -1366,6 +1018,7 @@ void setup() {
 // ============================================================
 
 void loop() {
+  if (millis() - lastYawUpdateMs >= 5) updateYaw();
   serviceSerialCommands();
   serviceAPDS();
   serviceBallSensors();

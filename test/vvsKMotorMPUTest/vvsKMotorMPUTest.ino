@@ -1,6 +1,7 @@
 // vvsK Mega 2560. MPU on the main I2C bus: SDA D20, SCL D21, address 0x68.
 // Face the direction of travel before power-up. Keep still during calibration.
 // Drives automatically after calibration. Optional Serial Monitor: 115200, New Line.
+#include "VvskFloor.h"
 #include <EEPROM.h>
 #include <Wire.h>
 #include <MPU6050_light.h>
@@ -18,7 +19,9 @@ MPU6050 mpu(Wire);
 uint8_t reverseMask = 0x04;
 char motion = 0;
 unsigned long startedMs, sampledMs, reportedMs;
-float targetYaw, lockedYaw;
+float targetYaw, lockedYaw, bootYaw;
+enum class FloorState { Waiting, Green, Escape };
+FloorState floorState = FloorState::Waiting;
 bool aligning;
 constexpr float alignedDegrees = 5.0f;
 constexpr float realignDegrees = 15.0f;
@@ -70,12 +73,28 @@ void updateDrive() {
     case 'e': turn = testPwm; break;
     default: return;
   }
+  bool escaping = false;
+  if (motion == 'g') {
+    if (!apdsReadingsReady()) {
+      floorState = FloorState::Waiting;
+      correction = 0;
+      for (uint8_t i = 0; i < 4; ++i) setWheel(i, 0);
+      return;
+    }
+    int escapeForward, escapeRight;
+    escaping = floorEscape(escapeForward, escapeRight);
+    floorState = escaping ? FloorState::Escape : FloorState::Green;
+    if (escaping) {
+      forward = escapeForward;
+      strafe = escapeRight;
+    }
+  }
   if (forward || strafe) {
     float error = fmodf(mpu.getAngleZ() - targetYaw, 360.0f);
     if (error > 180) error -= 360;
     if (error < -180) error += 360;
     correction = constrain(int(error * 2.5f), -80, 80);
-    if (motion == 'g') {
+    if (motion == 'g' && !escaping) {
       // Separate thresholds prevent chatter between pivoting and driving.
       if (fabsf(error) <= alignedDegrees) aligning = false;
       if (fabsf(error) >= realignDegrees) aligning = true;
@@ -88,16 +107,21 @@ void updateDrive() {
     }
     turn = correction;
   }
-  setWheel(0, forward + strafe + turn);
-  setWheel(1, forward - strafe - turn);
-  setWheel(2, forward - strafe + turn);
-  setWheel(3, forward + strafe - turn);
+  int wheel[] = {forward + strafe + turn, forward - strafe - turn,
+                 forward - strafe + turn, forward + strafe - turn};
+  int peak = 255;
+  for (int pwm : wheel) peak = max(peak, abs(pwm));
+  for (uint8_t i = 0; i < 4; ++i) setWheel(i, wheel[i] * 255L / peak);
 }
 
 void report() {
   Serial.print(F("yaw=")); Serial.print(mpu.getAngleZ(), 1);
   Serial.print(F(" lock=")); Serial.print(lockedYaw, 1);
-  if (motion == 'g') Serial.print(aligning ? F(" ALIGN") : F(" DRIVE"));
+  if (motion == 'g') {
+    if (floorState == FloorState::Waiting) Serial.print(F(" FLOOR_WAIT"));
+    else if (floorState == FloorState::Escape) Serial.print(F(" LINE_ESCAPE"));
+    else Serial.print(aligning ? F(" ALIGN") : F(" GREEN DRIVE"));
+  }
   Serial.print(F(" target=")); Serial.print(targetYaw, 1);
   Serial.print(F(" correction=")); Serial.println(correction);
 }
@@ -107,11 +131,21 @@ void executeCommand(char cmd) {
     report();
     return;
   }
+  if (cmd == 'l') {
+    printApdsReadings();
+    return;
+  }
+  if (cmd == 'v') {
+    stopMotors();
+    calibrateApdsGreen();
+    Serial.println(F("Send g to resume heading drive."));
+    return;
+  }
   if (cmd == 'h') {
     stopMotors();
     sampleYaw();
     targetYaw = lockedYaw = mpu.getAngleZ();
-    Serial.println(F("Heading locked."));
+    Serial.println(VvskSettings::saveHeading(lockedYaw - bootYaw) ? F("Heading saved.") : F("Heading EEPROM save failed."));
     report();
     return;
   }
@@ -170,18 +204,21 @@ void setup() {
   Serial.println(F("Keep still. Heading drive starts after gyro calibration."));
   delay(1000);
   if (mpu.begin(0, 0) || Wire.getWireTimeoutFlag()) gyroFault();
+  beginFloor();
   mpu.calcOffsets(true, false);
   sampleYaw();
-  targetYaw = lockedYaw = mpu.getAngleZ();
+  bootYaw = mpu.getAngleZ();
+  targetYaw = lockedYaw = bootYaw + VvskSettings::startupHeading();
   aligning = true;
   motion = 'g';
-  Serial.println(F("AUTO: startup heading locked. Send s to stop."));
+  Serial.println(F("AUTO: heading drive with floor detection. s=stop, v=save green, l=floor."));
   Serial.println(F("When stopped: 1-4 FL/FR/BL/BR forward, 5-8 reverse."));
   Serial.println(F("h: lock current facing. g: align then drive continuously. s: stop."));
   Serial.println(F("w/b forward/back, a/d left/right, q/e turn. p yaw, s stop. 500 ms pulses."));
 }
 
 void loop() {
+  serviceAPDS();
   readCommands();
   unsigned long now = millis();
   if (motion && motion != 'g' && now - startedMs >= pulseMs) {
