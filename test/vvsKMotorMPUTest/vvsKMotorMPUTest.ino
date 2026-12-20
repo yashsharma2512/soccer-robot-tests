@@ -17,7 +17,11 @@ MPU6050 mpu(Wire);
 uint8_t reverseMask = 0x04;
 char motion = 0;
 unsigned long startedMs, sampledMs, reportedMs;
-float targetYaw;
+float targetYaw, lockedYaw;
+bool aligning;
+constexpr float alignedDegrees = 5.0f;
+constexpr float realignDegrees = 15.0f;
+constexpr int minPivotPwm = 65;
 int correction;
 char pendingCommand;
 bool discardLine;
@@ -49,13 +53,14 @@ void sampleYaw() {
   if (Wire.getWireTimeoutFlag() || !isfinite(mpu.getAngleZ())) gyroFault();
 }
 
-void drivePulse() {
+void updateDrive() {
   if (motion >= '1' && motion <= '8') {
     setWheel((motion - '1') % 4, motion <= '4' ? testPwm : -testPwm);
     return;
   }
   int forward = 0, strafe = 0, turn = 0;
   switch (motion) {
+    case 'g':
     case 'w': forward = testPwm; break;
     case 'b': forward = -testPwm; break;
     case 'a': strafe = -testPwm; break;
@@ -69,6 +74,17 @@ void drivePulse() {
     if (error > 180) error -= 360;
     if (error < -180) error += 360;
     correction = constrain(int(error * 2.5f), -80, 80);
+    if (motion == 'g') {
+      // Separate thresholds prevent chatter between pivoting and driving.
+      if (fabsf(error) <= alignedDegrees) aligning = false;
+      if (fabsf(error) >= realignDegrees) aligning = true;
+      if (aligning) {
+        forward = 0;
+        if (abs(correction) < minPivotPwm) {
+          correction = error > 0 ? minPivotPwm : -minPivotPwm;
+        }
+      }
+    }
     turn = correction;
   }
   setWheel(0, forward + strafe + turn);
@@ -79,6 +95,8 @@ void drivePulse() {
 
 void report() {
   Serial.print(F("yaw=")); Serial.print(mpu.getAngleZ(), 1);
+  Serial.print(F(" lock=")); Serial.print(lockedYaw, 1);
+  if (motion == 'g') Serial.print(aligning ? F(" ALIGN") : F(" DRIVE"));
   Serial.print(F(" target=")); Serial.print(targetYaw, 1);
   Serial.print(F(" correction=")); Serial.println(correction);
 }
@@ -88,17 +106,26 @@ void executeCommand(char cmd) {
     report();
     return;
   }
-  if (!strchr("12345678wbadeq", cmd)) {
-    Serial.println(F("Use 1-8, w/b/a/d, q/e, p or s."));
+  if (cmd == 'h') {
+    stopMotors();
+    sampleYaw();
+    targetYaw = lockedYaw = mpu.getAngleZ();
+    Serial.println(F("Heading locked."));
+    report();
+    return;
+  }
+  if (!strchr("12345678wbadeqg", cmd)) {
+    Serial.println(F("Use 1-8, w/b/a/d, q/e, h, g, p or s."));
     return;
   }
   if (motion) return;
   sampleYaw();
-  targetYaw = mpu.getAngleZ();
+  aligning = cmd == 'g';
+  targetYaw = aligning ? lockedYaw : mpu.getAngleZ();
   motion = cmd;
   startedMs = millis();
   reportedMs = startedMs;
-  drivePulse();
+  updateDrive();
   report();
 }
 
@@ -144,21 +171,22 @@ void setup() {
   if (mpu.begin(0, 0) || Wire.getWireTimeoutFlag()) gyroFault();
   mpu.calcOffsets(true, false);
   sampleYaw();
-  targetYaw = mpu.getAngleZ();
+  targetYaw = lockedYaw = mpu.getAngleZ();
   Serial.println(F("Ready. 1-4 FL/FR/BL/BR forward, 5-8 reverse."));
+  Serial.println(F("h: lock current facing. g: align then drive continuously. s: stop."));
   Serial.println(F("w/b forward/back, a/d left/right, q/e turn. p yaw, s stop. 500 ms pulses."));
 }
 
 void loop() {
   unsigned long now = millis();
-  if (motion && now - startedMs >= pulseMs) {
+  if (motion && motion != 'g' && now - startedMs >= pulseMs) {
     stopMotors();
     Serial.println(F("Pulse complete."));
   }
   if (now - sampledMs >= 10) {
     sampledMs = now;
     sampleYaw();
-    if (motion) drivePulse();
+    if (motion) updateDrive();
   }
   if (motion && now - reportedMs >= 100) {
     reportedMs = now;
