@@ -10,7 +10,7 @@
 #endif
 
 // Wheels in front-left, front-right, back-left, back-right order.
-constexpr uint8_t pins[][2] = {{4, 2}, {7, 9}, {6, 8}, {3, 5}};
+constexpr uint8_t pins[][2] = {{7, 9}, {2, 4}, {3, 5}, {8, 10}};
 constexpr uint8_t mpuAddress = 0x68;
 constexpr int testPwm = 100;
 constexpr unsigned long pulseMs = 500;

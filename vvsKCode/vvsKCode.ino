@@ -46,17 +46,17 @@ extern int debugVY;
 // BR = Back Right
 // ============================================================
 
-#define FL_PWM_A 4
-#define FL_PWM_B 2
+#define FL_PWM_A 7
+#define FL_PWM_B 9
 
-#define FR_PWM_A 7
-#define FR_PWM_B 9
+#define FR_PWM_A 2
+#define FR_PWM_B 4
 
-#define BL_PWM_A 6
-#define BL_PWM_B 8
+#define BL_PWM_A 3
+#define BL_PWM_B 5
 
-#define BR_PWM_A 3
-#define BR_PWM_B 5
+#define BR_PWM_A 8
+#define BR_PWM_B 10
 
 // ============================================================
 // MOTOR STRUCTURE

@@ -4,10 +4,10 @@ Open [vvsKCode.ino](vvsKCode.ino) in Arduino IDE. Select **Arduino Mega or Mega 
 
 | Wheel | Input A | Input B |
 | --- | --- | --- |
-| Front left (FL) | D4 | D2 |
-| Front right (FR) | D7 | D9 |
-| Rear left (RL) | D6 | D8 |
-| Rear right (RR) | D3 | D5 |
+| Front left (FL) | D7 | D9 |
+| Front right (FR) | D2 | D4 |
+| Rear left (RL) | D3 | D5 |
+| Rear right (RR) | D8 | D10 |
 
 Rear left is called `BL` and rear right `BR` in the sketch. It loads the Mega's saved motor directions and defaults to reversing rear left when no direction settings are stored.
 

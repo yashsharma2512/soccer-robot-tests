@@ -144,7 +144,7 @@ void reportIr() {
 
 void setup() {
   // Hold the eight vvsK motor driver inputs low for the entire test.
-  const uint8_t motorPins[] = {4, 2, 7, 9, 6, 8, 3, 5};
+  const uint8_t motorPins[] = {7, 9, 2, 4, 3, 5, 8, 10};
   for (uint8_t pin : motorPins) {
     digitalWrite(pin, LOW);
     pinMode(pin, OUTPUT);

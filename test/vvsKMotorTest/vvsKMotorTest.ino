@@ -7,7 +7,7 @@
 #endif
 
 // FL, FR, BL, BR. Each row is input A, input B.
-constexpr uint8_t motorPins[][2] = {{4, 2}, {7, 9}, {6, 8}, {3, 5}};
+constexpr uint8_t motorPins[][2] = {{7, 9}, {2, 4}, {3, 5}, {8, 10}};
 const char *const motorNames[] = {"FL", "FR", "BL", "BR"};
 constexpr uint8_t testPwm = 100;
 constexpr unsigned long pulseMs = 500;
