@@ -238,7 +238,7 @@ bool initializeApdsSensors() {
     const bool selected = apdsSetMux(uint8_t(1U << apdsChannels[i]));
     const bool readId = selected && apdsReadRegisters(APDS_ID_REG, &id, 1);
     // The robot's APDS modules previously reported 0x9E.
-    const bool supported = id == 0xAB || id == 0x9C || id == 0x9E;
+    const bool supported = id == 0xAB || id == 0x9C || id == 0x9E || id == 0xA8;
     const bool started = readId && supported && apdsStartContinuous();
     if (readId) {
       Serial.print(F(" ID=0x"));

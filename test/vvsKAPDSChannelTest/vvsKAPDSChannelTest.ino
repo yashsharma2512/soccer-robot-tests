@@ -94,7 +94,7 @@ void scanChannels() {
       continue;
     }
     Serial.print(F("ID=0x")); Serial.print(id, HEX);
-    if (id != 0xAB && id != 0x9C && id != 0x9E) {
+    if (id != 0xAB && id != 0x9C && id != 0x9E && id != 0xA8) {
       Serial.println(F(" unrecognized ID"));
       continue;
     }

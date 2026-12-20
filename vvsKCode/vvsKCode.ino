@@ -986,7 +986,7 @@ void setup() {
   );
 
   Serial.println(
-    "APDS9960 = 0x39 / IDs AB, 9C, 9E"
+    "APDS9960 = 0x39 / IDs AB, 9C, 9E, A8"
   );
 
   Serial.println(
