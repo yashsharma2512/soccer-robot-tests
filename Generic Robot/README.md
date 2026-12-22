@@ -21,3 +21,5 @@ The main soccer sketch loads saved green, gyro bias, IR ambient, and heading fro
 Serial Monitor uses 115200 baud and New Line. Send cal to stop and enter calibration mode, then c for gyro while still, g for green with all sensors over the field, k for IR ambient with the ball away, or h to save the current heading. Send a to resume. Calibration commands also work directly. Saved IR settings are invalidated when receiver pins, count, or signal polarity changes. Saved motor directions use EEPROM as before.
 
 The gyro heading is relative to the startup orientation. For repeatable heading across a reset, start from the same physical facing. Saved gyro bias and IR ambient can drift with temperature or lighting, so use the calibration commands again when conditions change.
+
+For a ball-following test without floor detection, send n. The robot can move across the boundary in this mode. Send s to stop or a to restore normal AUTO with floor detection. Reset also restores floor detection. Gyro and IR calibration and fresh IR readings are still required.

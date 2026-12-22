@@ -735,9 +735,11 @@ void searchForBall() {
 // FOLLOW BALL
 // ============================================================
 
+bool greenDetectionEnabled = true;
+
 void followBall() {
 
-  if (!gyroCalibrationReady || !irCalibrationReady || !apdsReadingsReady() || !irFrameReady || millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
+  if (!gyroCalibrationReady || !irCalibrationReady || (greenDetectionEnabled && !apdsReadingsReady()) || !irFrameReady || millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
     stopAll();
     return;
   }
@@ -747,7 +749,7 @@ void followBall() {
   // Escape uses translation only (w = 0).
 
   int escapeForward, escapeRight;
-  if (floorEscape(escapeForward, escapeRight)) {
+  if (greenDetectionEnabled && floorEscape(escapeForward, escapeRight)) {
     debugVX = escapeRight;
     debugVY = escapeForward;
     driveWithGyro(escapeForward, escapeRight);
@@ -826,6 +828,7 @@ void printMotorDirections() {
 void printCommands() {
   Serial.println(F("Commands: cal=calibration mode, a=AUTO, s=STOP, c=gyro, g/v=green, h=heading"));
   Serial.println(F("l=show APDS readings, p=show directions, d1..d4=flip and save FL/FR/BL/BR"));
+  Serial.println(F("n=ball test without green detection; a=normal AUTO with green detection"));
   Serial.println(F("i=show IR raw/signal and ball position, k=calibrate IR ambient"));
   Serial.println(F("t1f..t4f or t1r..t4r=test one motor for 700 ms"));
 }
@@ -836,8 +839,17 @@ void processSerialCommand(const char* command) {
     motorTestIndex = -1;
     stopAll();
     Serial.println(F("CAL MODE: c gyro, g green, k IR, h heading, a AUTO."));
+  } else if (strcmp(command, "n") == 0) {
+    stopAll();
+    motorTestIndex = -1;
+    ballLostTime = millis();
+    ballWasVisible = false;
+    greenDetectionEnabled = false;
+    manualMode = false;
+    Serial.println(F("BALL TEST: green detection OFF. Send s to stop or a for normal AUTO."));
   } else if (strcmp(command, "a") == 0) {
     stopAll();
+    greenDetectionEnabled = true;
     motorTestIndex = -1;
     ballLostTime = millis();
     ballWasVisible = false;
@@ -1063,7 +1075,7 @@ void setup() {
 void loop() {
   if (millis() - lastYawUpdateMs >= 5) updateYaw();
   serviceSerialCommands();
-  serviceAPDS();
+  if (greenDetectionEnabled) serviceAPDS();
   serviceBallSensors();
 
   if (manualMode) {
