@@ -361,7 +361,11 @@ void calibrateApdsGreen() {
     Serial.println(apdsGreen[sensor].clear, 1);
   }
   apdsCalibrationComplete = complete;
-  if (complete && !VvskSettings::saveFloor()) Serial.println(F("GREEN EEPROM save failed."));
+  if (complete && !VvskSettings::saveFloor()) {
+    apdsCalibrationComplete = false;
+    complete = false;
+    Serial.println(F("GREEN EEPROM save failed."));
+  }
   Serial.println(complete ? F("GREEN calibration complete.") : F("GREEN calibration failed. AUTO held."));
 }
 

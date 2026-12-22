@@ -114,6 +114,46 @@ int debugVX = 0;
 int debugVY = 0;
 bool debugBallDetected = false;
 
+// Separate from motor (0), floor (256), and heading (512) records.
+constexpr int IR_EEPROM_BASE = 600;
+constexpr int GYRO_EEPROM_BASE = 900;
+struct StoredIR {
+  uint8_t count, polarity;
+  uint8_t pins[16];
+  uint16_t baseline[16], margin[16];
+};
+static_assert(IR_EEPROM_BASE + 2 * (1 + sizeof(VvskSettings::Slot<StoredIR>)) <= GYRO_EEPROM_BASE, "IR EEPROM overlap");
+bool irCalibrationReady = false;
+bool gyroCalibrationReady = false;
+bool gyroReadOK = false;
+
+bool loadIRCalibration() {
+  VvskSettings::Slot<StoredIR> slot;
+  if (VvskSettings::latest(IR_EEPROM_BASE, slot) < 0 ||
+      slot.data.count != IR_COUNT || slot.data.polarity != IR_HIGHER_WITH_BALL) return false;
+  for (uint8_t i = 0; i < IR_COUNT; ++i) {
+    if (slot.data.pins[i] != IR_PINS[i] || slot.data.baseline[i] > 1023 ||
+        slot.data.margin[i] > 1026) return false;
+  }
+  for (uint8_t i = 0; i < IR_COUNT; ++i) {
+    irBaseline[i] = slot.data.baseline[i];
+    irNoiseMargin[i] = slot.data.margin[i];
+  }
+  return true;
+}
+
+bool saveIRCalibration() {
+  StoredIR record = {};
+  record.count = IR_COUNT;
+  record.polarity = IR_HIGHER_WITH_BALL;
+  for (uint8_t i = 0; i < IR_COUNT; ++i) {
+    record.pins[i] = IR_PINS[i];
+    record.baseline[i] = irBaseline[i];
+    record.margin[i] = irNoiseMargin[i];
+  }
+  return VvskSettings::save(IR_EEPROM_BASE, record);
+}
+
 // ============================================================
 // BALL FOLLOW SPEEDS
 // ============================================================
@@ -158,6 +198,16 @@ const float GYRO_SENS = 131.0;
 
 float gyroZBiasRaw = 0.0;
 
+bool loadGyroCalibration() {
+  VvskSettings::Slot<float> slot;
+  if (VvskSettings::latest(GYRO_EEPROM_BASE, slot) < 0 ||
+      !isfinite(slot.data) || fabsf(slot.data) > 32767) return false;
+  gyroZBiasRaw = slot.data;
+  return true;
+}
+
+
+
 float currentYaw = 0.0;
 float targetYaw = 0.0;
 
@@ -195,11 +245,12 @@ int16_t readGyroZRaw() {
 
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(REG_GYRO_ZOUT_H);
-  Wire.endTransmission(false);
+  Wire.clearWireTimeoutFlag();
+  gyroReadOK = Wire.endTransmission(false) == 0;
+  if (gyroReadOK) gyroReadOK = Wire.requestFrom(uint8_t(MPU_ADDR), uint8_t(2)) == 2;
+  gyroReadOK = gyroReadOK && !Wire.getWireTimeoutFlag();
 
-  Wire.requestFrom(MPU_ADDR, 2);
-
-  if (Wire.available() >= 2) {
+  if (gyroReadOK && Wire.available() >= 2) {
 
     uint8_t highByte = Wire.read();
     uint8_t lowByte = Wire.read();
@@ -207,6 +258,7 @@ int16_t readGyroZRaw() {
     return (int16_t)((highByte << 8) | lowByte);
   }
 
+  gyroReadOK = false;
   return 0;
 }
 
@@ -259,8 +311,13 @@ void calibrateGyro() {
     i++
   ) {
 
-    sum += readGyroZRaw();
-
+    int16_t raw = readGyroZRaw();
+    if (!gyroReadOK) {
+      Serial.println(F("Gyro read failed. Calibration not saved."));
+      gyroCalibrationReady = false;
+      return;
+    }
+    sum += raw;
     delay(3);
   }
 
@@ -270,7 +327,8 @@ void calibrateGyro() {
   Serial.print("Gyro Z bias = ");
   Serial.println(gyroZBiasRaw);
 
-  Serial.println("Calibration complete.");
+  gyroCalibrationReady = VvskSettings::save(GYRO_EEPROM_BASE, gyroZBiasRaw);
+  Serial.println(gyroCalibrationReady ? F("Gyro saved.") : F("Gyro EEPROM save failed."));
   Serial.println();
 }
 
@@ -296,6 +354,11 @@ void updateYaw() {
 
   int16_t raw =
     readGyroZRaw();
+  if (!gyroReadOK) {
+    gyroCalibrationReady = false;
+    stopAll();
+    return;
+  }
 
   float gyroZ =
     (raw - gyroZBiasRaw) / GYRO_SENS;
@@ -513,7 +576,8 @@ constexpr unsigned long IR_LOSS_CONFIRM_MS = 150;
 
 void calibrateIrAmbient() {
   stopAll();
-  Serial.println(F("Calibrating IR ambient. Keep the ball away from the sensors."));
+  Serial.println(F("Calibrating IR ambient in 3 seconds. Keep the ball away."));
+  delay(3000);
   uint32_t sums[IR_COUNT] = {};
   uint16_t low[IR_COUNT];
   for (uint8_t sensor = 0; sensor < IR_COUNT; ++sensor) low[sensor] = 1023;
@@ -541,7 +605,8 @@ void calibrateIrAmbient() {
   irCandidateSinceMs = millis();
   irFrameReady = false;
   lastPosition = IR_CENTER_POSITION;
-  Serial.println(F("IR ambient calibration complete."));
+  irCalibrationReady = saveIRCalibration();
+  Serial.println(irCalibrationReady ? F("IR ambient saved.") : F("IR EEPROM save failed."));
 }
 
 void serviceBallSensors() {
@@ -672,7 +737,7 @@ void searchForBall() {
 
 void followBall() {
 
-  if (!apdsReadingsReady() || !irFrameReady || millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
+  if (!gyroCalibrationReady || !irCalibrationReady || !apdsReadingsReady() || !irFrameReady || millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
     stopAll();
     return;
   }
@@ -759,14 +824,19 @@ void printMotorDirections() {
 }
 
 void printCommands() {
-  Serial.println(F("Commands: a=AUTO, s=STOP, c=gyro recalibrate, g/v=green recalibrate, h=save facing"));
+  Serial.println(F("Commands: cal=calibration mode, a=AUTO, s=STOP, c=gyro, g/v=green, h=heading"));
   Serial.println(F("l=show APDS readings, p=show directions, d1..d4=flip and save FL/FR/BL/BR"));
   Serial.println(F("i=show IR raw/signal and ball position, k=calibrate IR ambient"));
   Serial.println(F("t1f..t4f or t1r..t4r=test one motor for 700 ms"));
 }
 
 void processSerialCommand(const char* command) {
-  if (strcmp(command, "a") == 0) {
+  if (strcmp(command, "cal") == 0) {
+    manualMode = true;
+    motorTestIndex = -1;
+    stopAll();
+    Serial.println(F("CAL MODE: c gyro, g green, k IR, h heading, a AUTO."));
+  } else if (strcmp(command, "a") == 0) {
     stopAll();
     motorTestIndex = -1;
     ballLostTime = millis();
@@ -891,8 +961,12 @@ void setup() {
 
   mpuInit();
 
-  calibrateGyro();
-  calibrateIrAmbient();
+  gyroCalibrationReady = loadGyroCalibration();
+  if (gyroCalibrationReady) Serial.println(F("Loaded gyro calibration."));
+  else calibrateGyro();
+  irCalibrationReady = loadIRCalibration();
+  if (irCalibrationReady) Serial.println(F("Loaded IR calibration."));
+  else calibrateIrAmbient();
 
   // ----------------------------------------------------------
   // HEADING

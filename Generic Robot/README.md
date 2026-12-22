@@ -14,3 +14,10 @@ Run `python3 sync_config.py` from this folder after editing the config. The Ardu
 For the visualiser, upload IRRingTest and close Arduino Serial Monitor so the port is free. Install pyserial with `python3 -m pip install pyserial`. On Linux, install your distribution's `python3-tk` package if Tkinter is missing. Run `python3 "hardware test/ring_visualiser.py"`, choose the serial port, and click Connect. Use Refresh after connecting a board. You can also type a port into the selector. Opening a serial port may reset the Mega, so leave the ball away while calibration runs.
 
 The soccer sketch uses the four APDS sensors through the TCA9548A and its existing saved green and heading settings. Sensor channel assignments are in `GenericAPDSSoccer/VvskFloor.h`.
+
+
+The main soccer sketch loads saved green, gyro bias, IR ambient, and heading from Mega EEPROM at startup. If green, gyro, or IR calibration is missing, it calibrates that item at startup. Keep the robot still, all four floor sensors over green, and the ball away on the first run. IR calibration waits three seconds before sampling. AUTO starts after required sensor readings are ready.
+
+Serial Monitor uses 115200 baud and New Line. Send cal to stop and enter calibration mode, then c for gyro while still, g for green with all sensors over the field, k for IR ambient with the ball away, or h to save the current heading. Send a to resume. Calibration commands also work directly. Saved IR settings are invalidated when receiver pins, count, or signal polarity changes. Saved motor directions use EEPROM as before.
+
+The gyro heading is relative to the startup orientation. For repeatable heading across a reset, start from the same physical facing. Saved gyro bias and IR ambient can drift with temperature or lighting, so use the calibration commands again when conditions change.
