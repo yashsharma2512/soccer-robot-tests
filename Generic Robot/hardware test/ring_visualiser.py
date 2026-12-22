@@ -1,35 +1,85 @@
 #!/usr/bin/env python3
-"""Show IRRingTest data. Run with the serial port as the argument."""
+"""Show IRRingTest data, with a selectable serial port."""
 import argparse
 import math
 import queue
 import threading
 import tkinter as tk
+from tkinter import ttk
 import serial
+from serial.tools import list_ports
 
 parser = argparse.ArgumentParser(description="Visualise the soccer robot IR ring")
-parser.add_argument("port", help="Serial port, e.g. /dev/ttyUSB0")
+parser.add_argument("port", nargs="?", help="Optional serial port")
 args = parser.parse_args()
 events = queue.Queue()
-link = serial.Serial(args.port, 115200, timeout=0.2)
+link = None
+connection_id = 0
 root = tk.Tk()
 root.title("IR ring")
+controls = tk.Frame(root)
+controls.pack(pady=8)
+tk.Label(controls, text="Serial port").pack(side=tk.LEFT)
+port = tk.StringVar(value=args.port or "")
+ports = ttk.Combobox(controls, textvariable=port, width=35)
+ports.pack(side=tk.LEFT, padx=5)
 canvas = tk.Canvas(root, width=640, height=640, background="#f4f6f5")
 canvas.pack()
-status = tk.StringVar(value="Keep the ball away during calibration")
+status = tk.StringVar(value="Select a port and connect. Keep the ball away during calibration.")
 tk.Label(root, textvariable=status).pack()
-tk.Button(root, text="Calibrate with ball away", command=lambda: link.write(b"k")).pack(pady=8)
+def refresh_ports():
+    available = [item.device for item in list_ports.comports()]
+    ports["values"] = available
+    if not port.get() and available:
+        port.set(available[0])
 
-def reader():
+def disconnect():
+    global link, connection_id
+    connection_id += 1
+    if link is not None:
+        link.close()
+        link = None
+
+def reader(connection, session):
     try:
-        while link.is_open:
-            line = link.readline().decode("ascii", errors="replace").strip()
+        while connection.is_open:
+            line = connection.readline().decode("ascii", errors="replace").strip()
             if line:
-                events.put(line)
+                events.put((session, "line", line))
     except (serial.SerialException, OSError) as exc:
-        events.put("Serial disconnected: " + str(exc))
+        events.put((session, "error", str(exc)))
 
-threading.Thread(target=reader, daemon=True).start()
+def connect():
+    global link, connection_id
+    selected = port.get().strip()
+    if not selected:
+        status.set("Choose or enter a serial port first.")
+        return
+    disconnect()
+    canvas.delete("all")
+    try:
+        link = serial.Serial(selected, 115200, timeout=0.2)
+    except (serial.SerialException, OSError, ValueError) as exc:
+        status.set("Could not open port: " + str(exc))
+        return
+    status.set("Connected. Keep the ball away during calibration.")
+    threading.Thread(target=reader, args=(link, connection_id), daemon=True).start()
+
+def calibrate():
+    if link is None or not link.is_open:
+        status.set("Connect a serial port first.")
+        return
+    try:
+        link.write(b"k")
+        status.set("Calibrating. Keep the ball away.")
+    except (serial.SerialException, OSError) as exc:
+        disconnect()
+        status.set("Serial disconnected: " + str(exc))
+
+tk.Button(controls, text="Refresh", command=refresh_ports).pack(side=tk.LEFT)
+tk.Button(controls, text="Connect", command=connect).pack(side=tk.LEFT, padx=5)
+tk.Button(root, text="Calibrate with ball away", command=calibrate).pack(pady=8)
+refresh_ports()
 
 def draw(line):
     fields = line.split(",")
@@ -65,13 +115,20 @@ def draw(line):
 def poll():
     while True:
         try:
-            draw(events.get_nowait())
+            session, kind, message = events.get_nowait()
+            if session != connection_id:
+                continue
+            if kind == "error":
+                disconnect()
+                status.set("Serial disconnected: " + message)
+            else:
+                draw(message)
         except queue.Empty:
             break
     root.after(50, poll)
 
 def close():
-    link.close()
+    disconnect()
     root.destroy()
 
 root.protocol("WM_DELETE_WINDOW", close)

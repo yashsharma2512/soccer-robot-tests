@@ -11,6 +11,6 @@ Run `python3 sync_config.py` from this folder after editing the config. The Ardu
 - `MPUHeadingTest` prints relative gyro yaw. Keep the robot still during startup. Send z to zero. Gyro yaw drifts and does not measure absolute field heading.
 - `IRRingTest` calibrates ambient after a 3-second wait. Keep the ball away. It prints `RING,detected,angle,pin:raw:signal,...` at 115200 baud. Send k to recalibrate with the ball away.
 
-For the visualiser, upload IRRingTest and close Arduino Serial Monitor so the port is free. Install pyserial with `python3 -m pip install pyserial`. On Linux, install your distribution's `python3-tk` package if Tkinter is missing. Run `python3 "hardware test/ring_visualiser.py" /dev/ttyUSB0` using your actual port. Opening a serial port may reset the Mega, so leave the ball away while calibration runs.
+For the visualiser, upload IRRingTest and close Arduino Serial Monitor so the port is free. Install pyserial with `python3 -m pip install pyserial`. On Linux, install your distribution's `python3-tk` package if Tkinter is missing. Run `python3 "hardware test/ring_visualiser.py"`, choose the serial port, and click Connect. Use Refresh after connecting a board. You can also type a port into the selector. Opening a serial port may reset the Mega, so leave the ball away while calibration runs.
 
 The soccer sketch uses the four APDS sensors through the TCA9548A and its existing saved green and heading settings. Sensor channel assignments are in `GenericAPDSSoccer/VvskFloor.h`.
