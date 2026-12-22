@@ -91,12 +91,12 @@ bool saveMotorDirections(uint8_t reverseMask) {
 // ============================================================
 
 constexpr size_t IR_COUNT = sizeof(IR_PINS) / sizeof(IR_PINS[0]);
-static_assert(IR_COUNT >= 2 && IR_COUNT <= 16, "Configure 2 to 16 IR receiver pins.");
+static_assert(IR_COUNT >= 3 && IR_COUNT <= 16, "Configure 3 to 16 IR receiver pins.");
 constexpr unsigned long IR_POLL_INTERVAL_US = 5000;
 constexpr unsigned long IR_MAX_AGE_MS = 50;
 constexpr uint8_t IR_SAMPLE_SWEEPS = 2;
 constexpr uint8_t IR_BASELINE_FRAMES = 32;
-constexpr int IR_CENTER_POSITION = 2500;
+constexpr int IR_CENTER_POSITION = 0;  // Degrees clockwise from the front.
 
 uint16_t irRaw[IR_COUNT] = {};
 uint16_t irBaseline[IR_COUNT] = {};
@@ -120,7 +120,6 @@ bool debugBallDetected = false;
 
 const int BALL_FORWARD_SPEED = 150;
 const int BALL_STRAFE_SPEED = 130;
-const int CENTER_DEADZONE = 250;
 
 // ============================================================
 // SEARCH SETTINGS
@@ -563,19 +562,25 @@ void serviceBallSensors() {
   const uint16_t threshold = irBallVisible ? IR_KEEP_COUNTS : IR_ACQUIRE_COUNTS;
   const bool detected = irPeak >= threshold;
   if (detected) {
-    const uint8_t first = strongest == 0 ? 0 : strongest - 1;
-    const uint8_t last = strongest == IR_COUNT - 1 ? strongest : strongest + 1;
-    uint32_t weightedPosition = 0;
-    uint16_t totalWeight = 0;
-    for (uint8_t sensor = first; sensor <= last; ++sensor) {
-      const uint16_t weight = irSignal[sensor];
-      const int sensorPosition = long(IR_COUNT - 1 - sensor) * 5000L / (IR_COUNT - 1);
-      weightedPosition += uint32_t(weight) * sensorPosition;
-      totalWeight += weight;
+    // Use the strongest receiver and its circular neighbours.
+    const uint8_t neighbours[] = {
+      uint8_t((strongest + IR_COUNT - 1) % IR_COUNT),
+      strongest,
+      uint8_t((strongest + 1) % IR_COUNT)
+    };
+    float right = 0.0f, forward = 0.0f;
+    for (uint8_t sensor : neighbours) {
+      float angle = 2.0f * PI * sensor / IR_COUNT;
+      right += irSignal[sensor] * sinf(angle);
+      forward += irSignal[sensor] * cosf(angle);
     }
-    // The existing mixer expects 5000 on the left and 0 on the right.
-    const int position = weightedPosition / totalWeight;
-    lastPosition = irBallVisible ? (lastPosition + position) / 2 : position;
+    if (right != 0.0f || forward != 0.0f) {
+      float position = atan2f(right, forward) * 180.0f / PI;
+      float difference = VvskSettings::wrap(position - lastPosition);
+      lastPosition = irBallVisible
+        ? int(VvskSettings::wrap(lastPosition + difference * 0.5f))
+        : int(position);
+    }
   }
   irBallVisible = detected;
   lastIrSampleMs = millis();
@@ -601,47 +606,13 @@ void printIrReadings() {
   const bool detected = readBall(position);
   Serial.print(F(" | peak="));
   Serial.print(irPeak);
-  Serial.print(detected ? F(" | BALL position=") : F(" | NO BALL last position="));
+  Serial.print(detected ? F(" | BALL angle=") : F(" | NO BALL last angle="));
   Serial.println(position);
 }
 
 // ============================================================
 // BALL STRAFE
 // ============================================================
-
-int calculateBallStrafe(
-  int position
-) {
-
-  int error =
-    2500 - position;
-
-  if (
-    abs(error) <
-    CENTER_DEADZONE
-  ) {
-
-    return 0;
-  }
-
-  int vx =
-    map(
-      error,
-      -2500,
-      2500,
-      -BALL_STRAFE_SPEED,
-      BALL_STRAFE_SPEED
-    );
-
-  vx =
-    constrain(
-      vx,
-      -BALL_STRAFE_SPEED,
-      BALL_STRAFE_SPEED
-    );
-
-  return vx;
-}
 
 // ============================================================
 // SEARCH
@@ -653,8 +624,8 @@ void searchForBall() {
   unsigned long elapsed =
     (millis() - ballLostTime) % SEARCH_CYCLE_TIME;
 
-  // The old position scale is reversed: >2500 means the ball was left.
-  int side = (lastPosition > 2500) ? -1 : 1;
+  // Search toward the last known side.
+  int side = (lastPosition < 0) ? -1 : 1;
   int vy = 0;
   int vx = 0;
 
@@ -701,7 +672,7 @@ void followBall() {
     return;
   }
 
-  int position = 2500;
+  int position = IR_CENTER_POSITION;
 
   bool ballDetected =
     readBall(position);
@@ -728,13 +699,9 @@ void followBall() {
   ballWasVisible =
     true;
 
-  int vx =
-    calculateBallStrafe(
-      position
-    );
-
-  int vy =
-    BALL_FORWARD_SPEED;
+  float radians = position * PI / 180.0f;
+  int vx = int(BALL_STRAFE_SPEED * sinf(radians));
+  int vy = int(BALL_FORWARD_SPEED * cosf(radians));
 
   debugBallPosition = position;
   debugVX = vx;
@@ -921,8 +888,8 @@ void setup() {
     millis();
 
   lastPosition =
-    2500;
-  debugBallPosition = 2500;
+    IR_CENTER_POSITION;
+  debugBallPosition = IR_CENTER_POSITION;
   debugBallDetected = false;
   debugVX = 0;
   debugVY = 0;
@@ -956,7 +923,7 @@ void setup() {
 
   Serial.print(F("IR receiver count: ")); Serial.println(IR_COUNT);
   Serial.println(F("i shows readings, k captures ambient."));
-  Serial.println(F("Ball position 5000 = left, 2500 = centre, 0 = right."));
+  Serial.println(F("Ball angle: 0 front, +90 right, +/-180 back, -90 left."));
 
   Serial.println(
     "I2C SDA = D20"
