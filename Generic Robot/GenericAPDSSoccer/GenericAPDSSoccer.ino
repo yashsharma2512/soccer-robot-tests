@@ -506,6 +506,11 @@ void sampleIrFrame() {
   }
 }
 
+bool irCandidate = false;
+unsigned long irCandidateSinceMs = 0;
+constexpr unsigned long IR_ACQUIRE_CONFIRM_MS = 100;
+constexpr unsigned long IR_LOSS_CONFIRM_MS = 150;
+
 void calibrateIrAmbient() {
   stopAll();
   Serial.println(F("Calibrating IR ambient. Keep the ball away from the sensors."));
@@ -532,6 +537,8 @@ void calibrateIrAmbient() {
   }
   irPeak = 0;
   irBallVisible = false;
+  irCandidate = false;
+  irCandidateSinceMs = millis();
   irFrameReady = false;
   lastPosition = IR_CENTER_POSITION;
   Serial.println(F("IR ambient calibration complete."));
@@ -544,6 +551,8 @@ void serviceBallSensors() {
   sampleIrFrame();
   if (irFrameReady && millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
     irBallVisible = false;
+    irCandidate = false;
+    irCandidateSinceMs = millis();
   }
 
   irPeak = 0;
@@ -561,6 +570,11 @@ void serviceBallSensors() {
 
   const uint16_t threshold = irBallVisible ? IR_KEEP_COUNTS : IR_ACQUIRE_COUNTS;
   const bool detected = irPeak >= threshold;
+  const unsigned long nowMs = millis();
+  if (detected != irCandidate) {
+    irCandidate = detected;
+    irCandidateSinceMs = nowMs;
+  }
   if (detected) {
     // Use the strongest receiver and its circular neighbours.
     const uint8_t neighbours[] = {
@@ -582,8 +596,11 @@ void serviceBallSensors() {
         : int(position);
     }
   }
-  irBallVisible = detected;
-  lastIrSampleMs = millis();
+  const unsigned long confirmMs = irCandidate ? IR_ACQUIRE_CONFIRM_MS : IR_LOSS_CONFIRM_MS;
+  if (irBallVisible != irCandidate && nowMs - irCandidateSinceMs >= confirmMs) {
+    irBallVisible = irCandidate;
+  }
+  lastIrSampleMs = nowMs;
   irFrameReady = true;
 }
 
