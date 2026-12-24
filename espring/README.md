@@ -8,8 +8,8 @@ The six IR receivers cover the front of the robot. Connect them in order from th
 
 | Receiver | ESP32 analog input |
 | --- | --- |
-| 1 — Far right | GPIO36 (VP) |
-| 2 — Right | GPIO39 (VN) |
+| 1 — Far right | SP (GPIO36) |
+| 2 — Right | SN (GPIO39) |
 | 3 — Centre right | GPIO34 |
 | 4 — Centre left | GPIO35 |
 | 5 — Left | GPIO32 |
