@@ -6,8 +6,11 @@
 class IrRing {
  public:
   static constexpr uint8_t count = 6;
-  // Clockwise from the front. Each receiver needs a conditioned analog output.
+  // Across the front, from the robot's far right to its far left.
   static constexpr uint8_t pins[count] = {36, 39, 34, 35, 32, 33};
+  // Starting estimates. Adjust to the actual receiver mounting angles.
+  // Positive is right, negative is left. Use angles within [-90, 90].
+  static constexpr float anglesDegrees[count] = {75, 45, 15, -15, -45, -75};
   static constexpr bool higherWithBall = true;
   static constexpr uint16_t acquireCounts = 96;
   static constexpr uint16_t keepCounts = 56;
@@ -75,14 +78,18 @@ class IrRing {
       return;
     }
 
-    const uint8_t previous = (strongest + count - 1) % count;
-    const uint8_t next = (strongest + 1) % count;
-    // Estimate the direction using the strongest receiver and its neighbours.
-    // Their axes are 60 degrees apart, including across the last-to-first seam.
-    const float localRight = 0.8660254f * (int(signal[next]) - int(signal[previous]));
-    const float localForward = peak + 0.5f * (signal[previous] + signal[next]);
-    const float measured = strongest * 60.0f + atan2f(localRight, localForward) * RAD_TO_DEG;
-    angle = confirm_ ? wrap(angle + wrap(measured - angle) / 2.0f) : wrap(measured);
+    // Only adjacent receivers contribute to the strongest receiver's estimate.
+    // Each outer receiver has one neighbour.
+    const uint8_t first = strongest == 0 ? 0 : strongest - 1;
+    const uint8_t last = strongest + 1 < count ? strongest + 1 : strongest;
+    float weightedAngle = 0;
+    uint32_t strengthSum = 0;
+    for (uint8_t i = first; i <= last; ++i) {
+      weightedAngle += signal[i] * anglesDegrees[i];
+      strengthSum += signal[i];
+    }
+    const float measured = weightedAngle / strengthSum;
+    angle = confirm_ ? angle + (measured - angle) / 2.0f : measured;
     if (confirm_ < 2) ++confirm_;
     visible_ = confirm_ == 2;
   }
@@ -95,15 +102,9 @@ class IrRing {
   uint16_t signal[count] = {};
   uint16_t peak = 0;
   uint8_t strongest = 0;
-  float angle = 0;  // Degrees clockwise from the front, in [-180, 180).
+  float angle = 0;  // Estimated front bearing. Positive right, negative left.
 
  private:
-  static float wrap(float angle) {
-    while (angle >= 180.0f) angle -= 360.0f;
-    while (angle < -180.0f) angle += 360.0f;
-    return angle;
-  }
-
   void sample() {
     for (uint8_t i = 0; i < count; ++i) {
       const int first = analogRead(pins[i]);
@@ -119,3 +120,4 @@ class IrRing {
 };
 
 constexpr uint8_t IrRing::pins[IrRing::count];
+constexpr float IrRing::anglesDegrees[IrRing::count];

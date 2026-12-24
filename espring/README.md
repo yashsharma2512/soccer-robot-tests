@@ -4,16 +4,18 @@ Open `espring.ino` in Arduino IDE with `IrRing.h` in the same folder. Select **E
 
 ## Wiring
 
-The six IR receivers are spaced 60° apart. Start at the robot's front and work clockwise as viewed from above.
+The six IR receivers cover the front of the robot. Connect them in order from the robot's far right to its far left.
 
 | Receiver | ESP32 analog input |
 | --- | --- |
-| Front | GPIO36 (VP) |
-| Front right | GPIO39 (VN) |
-| Rear right | GPIO34 |
-| Rear | GPIO35 |
-| Rear left | GPIO32 |
-| Front left | GPIO33 |
+| 1 — Far right | GPIO36 (VP) |
+| 2 — Right | GPIO39 (VN) |
+| 3 — Centre right | GPIO34 |
+| 4 — Centre left | GPIO35 |
+| 5 — Left | GPIO32 |
+| 6 — Far left | GPIO33 |
+
+The starting bearing estimates are +75°, +45°, +15°, −15°, −45° and −75°. Edit `anglesDegrees` in `IrRing.h` to match the mounting angles, using positive angles for right and negative angles for left, within ±90°. The middle pair together represents straight ahead. The direction estimate combines the strongest receiver with its immediate neighbours.
 
 Connect the receiver ground to ESP32 GND. Each input needs a conditioned analog signal within 0–3.3 V. For a pulsed ball, the receiver circuit should output a voltage proportional to the received pulse strength. The sketch measures that voltage. Check the raw values with a ball close to each receiver. If they go down, set `higherWithBall` to `false` in `IrRing.h`.
 
@@ -32,5 +34,5 @@ The MPU and TCA9548A use GPIO21 (SDA) and GPIO22 (SCL). The APDS9960 channels ar
 
 1. Place the stationary robot over green with the ball out of view before powering it on. The sketch captures gyro bias, green floor values and IR ambient readings at startup.
 2. Join the `ESPRing` Wi-Fi AP with password `soccer123` and use [the robot dashboard](http://192.168.4.1/). Switch to **MANUAL** to inspect sensor readings with the drive stopped.
-3. Move the ball around the ring. Expect about 0° at the front, +60° at front right and −60° at front left. Use **Calibrate IR ambient** with the ball out of view after a lighting change. This stops the motors and leaves the robot in MANUAL. The IR ambient baseline is captured again at each boot.
+3. Move the ball across the front. The bearing should be positive on the right, near zero at the centre, and negative on the left. The dashboard shows sensor 6 at the left and sensor 1 at the right, as viewed from above facing forward. Use **Calibrate IR ambient** with the ball out of view after a lighting change. This stops the motors and leaves the robot in MANUAL. The IR ambient baseline is captured again at each boot.
 4. Switch to **AUTO** when ready. White-line escape takes priority. AUTO shows `FLOOR_WAIT` and stops if green calibration or fresh floor readings are missing. With no ball, the inherited diagonal reverse search resumes after a short hold.

@@ -10,11 +10,11 @@
     Two PWM inputs per motor
 
   BALL SENSOR:
-    Six analog receivers at 60-degree intervals on ADC1.
-    Front clockwise: GPIO36, 39, 34, 35, 32, 33.
+    Six analog receivers across the front on ADC1.
+    Far right to far left: GPIO36, 39, 34, 35, 32, 33.
 
   SEARCH:
-    Reverse diagonally with heading hold until the ring sees the ball.
+    Reverse diagonally with heading hold until the front array sees the ball.
     White-line escape takes priority over ball follow and search.
 
   I2C:
@@ -745,7 +745,7 @@ bool handleWhiteLineEscape() {
 
 
 // ============================================================
-// IR RING
+// FRONT IR ARRAY
 // ============================================================
 
 IrRing irRing;
@@ -1211,7 +1211,7 @@ String makeDebugPage() {
             "h1{font-size:23px;margin:4px 0 12px}.card{background:#1c2229;border-radius:12px;padding:13px;margin:9px 0}"
             ".grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.sensor{background:#272e36;padding:10px;border-radius:9px;text-align:center}"
             ".name{color:#aaa;font-size:13px}.raw{font-size:23px;font-weight:bold}.smooth{font-size:15px;color:#bbb}.bar{height:11px;background:#444;border-radius:6px;margin-top:7px;overflow:hidden}.fill{height:100%;background:#52c878;width:0%}"
-            ".irring{position:relative;width:210px;height:210px;border:2px solid #52606b;border-radius:50%;margin:12px auto}.irsector{position:absolute;width:27px;height:27px;border-radius:50%;background:#36414b;color:#ddd;display:flex;align-items:center;justify-content:center;transform:translate(-50%,-50%);font-weight:bold}.irsector.active{background:#ff9f1c;color:#171717;box-shadow:0 0 17px #ff9f1c}.irrobot{position:absolute;left:50%;top:53%;transform:translate(-50%,-50%);text-align:center;font-size:29px;color:#55dd77}.irrobot small{display:block;font-size:11px}"
+            ".irarray{display:flex;flex-direction:row-reverse;justify-content:space-between;gap:7px;margin:18px 0}.irsector{width:34px;height:34px;border-radius:50%;background:#36414b;color:#ddd;display:flex;align-items:center;justify-content:center;font-weight:bold}.irsector.active{background:#ff9f1c;color:#171717;box-shadow:0 0 17px #ff9f1c}.irrobot{text-align:center;font-size:29px;color:#55dd77;margin:8px 0}.irrobot small{display:block;font-size:11px}"
             ".labels{display:flex;justify-content:space-between;color:#aaa;font-size:12px}.big{font-size:20px}.ok{color:#55dd77}.warn{color:#ffcc55}"
             ".controls{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;max-width:420px;margin:auto}.controls button,.row button{font-size:20px;padding:13px;border:0;border-radius:9px;background:#39434d;color:white}.stop{background:#a83232!important}.auto{background:#286b45!important}.modeManual{background:#a36b20!important}"
             ".row{display:flex;gap:7px;justify-content:center;margin-top:8px}.row button{font-size:15px;padding:10px 13px}.wide{width:100%;box-sizing:border-box}"
@@ -1231,8 +1231,8 @@ String makeDebugPage() {
   html += String(IrRing::acquireCounts);
   html += F("</span> counts</div></div>");
 
-  const char *const locations[] = {"Front", "Front right", "Rear right", "Rear", "Rear left", "Front left"};
-  html += F("<div class='card'><b>IR RING · ADC1</b><div class='grid'>");
+  const char *const locations[] = {"1 Far right", "2 Right", "3 Centre right", "4 Centre left", "5 Left", "6 Far left"};
+  html += F("<div class='card'><b>FRONT IR SENSORS</b><div class='grid'>");
   for (uint8_t i = 0; i < IrRing::count; ++i) {
     html += F("<div class='sensor'><div class='name'>");
     html += locations[i];
@@ -1244,7 +1244,7 @@ String makeDebugPage() {
   html += F("</div><div class='row'><button onclick='calibrateIR()'>Calibrate IR ambient</button></div>"
             "<div id='irCalStatus' role='status'></div></div>");
 
-  html += F("<div class='card'><b>BALL BEARING</b><div class='irring' id='irRing'><div class='irrobot'>&#9650;<small>ROBOT FRONT</small></div></div>"
+  html += F("<div class='card'><b>BALL BEARING</b><div class='labels'><span>LEFT</span><span>RIGHT</span></div><div class='irarray' id='irArray'></div><div class='irrobot'>&#9650;<small>ROBOT FRONT</small></div>"
             "<div class='big'>Ball: <span id='ball'>NO</span> &nbsp; Bearing: <span id='irDir'>&mdash;</span></div>"
             "<div>Peak signal: <span id='irStrength'>0</span> counts</div>"
             "<div>Ball control: <b id='ballState'>STARTING</b></div></div>");
@@ -1315,7 +1315,7 @@ String makeDebugPage() {
              "const speed=document.getElementById('speed'),spd=document.getElementById('spd');"
              "const modeBtn=document.getElementById('modeBtn');"
              "const irCount=6,irThreshold=Number(document.getElementById('irThreshold').textContent);"
-             "for(let i=0;i<irCount;i++){let a=i*Math.PI/3;let dot=document.createElement('div');dot.id='ir'+i;dot.className='irsector';dot.style.left=(50+42*Math.sin(a))+'%';dot.style.top=(50-42*Math.cos(a))+'%';dot.textContent=i+1;document.getElementById('irRing').appendChild(dot);}"
+             "for(let i=0;i<irCount;i++){let dot=document.createElement('div');dot.id='ir'+i;dot.className='irsector';dot.textContent=i+1;document.getElementById('irArray').appendChild(dot);}"
              "async function calibrateIR(){const status=document.getElementById('irCalStatus');forceStopMotorTest();await motorQueue.catch(()=>{});status.textContent='Capturing ambient light…';try{const r=await fetch('/ir/calibrate',{method:'POST',cache:'no-store'});status.textContent=await r.text();await update();}catch(e){status.textContent='IR calibration request failed';}}"
              "let motorTimer=0,motorHolding=false,motorQueue=Promise.resolve();"
              "function sendMotor(i,v){motorQueue=motorQueue.catch(()=>{}).then(()=>fetch('/motor/test?motor='+i+'&speed='+v,{method:'POST',cache:'no-store'}));}"
@@ -2028,7 +2028,7 @@ void setup() {
     "======================================"
   );
 
-  Serial.println("IR ADC1, front clockwise: 36, 39, 34, 35, 32, 33");
+  Serial.println("IR ADC1, far right to far left: 36, 39, 34, 35, 32, 33");
   Serial.println("BL motor inputs: GPIO27 and GPIO14");
 
   Serial.println(
