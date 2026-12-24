@@ -2,6 +2,19 @@
 
 Open `espring.ino` in Arduino IDE with `IrRing.h` in the same folder. Select **ESP32 Dev Module** for the classic ESP32-WROOM-32. The sketch uses Arduino-ESP32 3.x and Adafruit NeoPixel.
 
+## Separate sensor tests
+
+Both tests are inside this `espring` folder. Open and upload one test sketch at a time with **ESP32 Dev Module** selected. Each test sets FL 25/26, FR 16/17, BL 27/14 and BR 18/19 LOW when it starts. Keep motor power off during uploading and reset.
+
+| Test | Arduino sketch | View readings |
+| --- | --- | --- |
+| Six front IR sensors | [IRFrontTest.ino](IRFrontTest/IRFrontTest.ino) | Run `ir_visualiser.py` in this folder and select the COM port |
+| APDS9960 through TCA9548A | [APDSTCATest.ino](APDSTCATest/APDSTCATest.ino) | Serial Monitor at 115200 baud |
+
+For the IR test, keep `IRFrontTest/IrRing.h` beside its sketch. The test uses the same front receiver settings as the soccer sketch. Keep the ball away during its three-second startup countdown and ambient capture. The Python window shows `IR_TEST`. Its calibration button or Serial command `k` repeats the capture.
+
+For the APDS/TCA test, connect SDA to GPIO21, SCL to GPIO22 and share GND. The TCA address defaults to `0x70`, editable at the top of the test. It checks the mux readback, scans CH0–CH7 for APDS devices at `0x39`, accepts the robot's `0x9E` IDs, and prints Clear/Red/Green/Blue values and read/saturation errors. The channel labels are CH3 front, CH2 left, CH1 back and CH0 right. Send `r` to rescan after a wiring change. Move each sensor over green and white under consistent illumination and compare its readings.
+
 ## Wiring
 
 The six IR receivers cover the front of the robot. Connect them in order from the robot's far right to its far left.
@@ -39,7 +52,7 @@ The MPU and TCA9548A use GPIO21 (SDA) and GPIO22 (SCL). The APDS9960 channels ar
 
 ## Python IR visualiser
 
-Upload the updated `espring.ino` with `IrRing.h` alongside it. The same soccer sketch streams the six front receivers at 115200 baud in both AUTO and MANUAL.
+Upload `IRFrontTest/IRFrontTest.ino` for the separate IR test, or `espring.ino` for soccer. Keep the matching `IrRing.h` beside the uploaded sketch. Both stream the six front receivers at 115200 baud.
 
 Install the Python dependency and launch the visualiser from this folder.
 

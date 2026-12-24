@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Show the six front IR receivers streamed by espring.ino."""
+"""Show the six front IR receivers from IRFrontTest or espring."""
 
 import argparse
 from dataclasses import dataclass
@@ -117,7 +117,7 @@ class IRVisualiser:
         self.canvas.bind("<Configure>", lambda event: self.draw())
         self.status = tk.StringVar(value="Choose or type a COM port, then Connect. Close Arduino Serial Monitor first.")
         ttk.Label(body, textvariable=self.status, wraplength=900).pack(anchor=tk.W, pady=(10, 4))
-        self.device_message = tk.StringVar(value="The robot starts in AUTO. Lift the wheels for sensor inspection.")
+        self.device_message = tk.StringVar(value="IRFrontTest keeps motors stopped. With soccer firmware, lift the wheels for inspection.")
         ttk.Label(body, textvariable=self.device_message, wraplength=900).pack(anchor=tk.W)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh_ports()
@@ -193,8 +193,8 @@ class IRVisualiser:
             self.disconnect("Serial connection lost: " + str(exc))
             return
         self.device_message.set(
-            "Capturing ambient light. Keep the ball away. Motors stay in MANUAL."
-            if command == "k" else "Stop requested. Motors stay in MANUAL."
+            "Capturing ambient light. Keep the ball away. Motors are stopped."
+            if command == "k" else "Stop requested. Motors are stopped."
         )
 
     def poll(self):
@@ -237,7 +237,7 @@ class IRVisualiser:
             )
             self.status.set(
                 f"Live on {self.port.get()} at 115200 baud"
-                if fresh else "No IR frame for over 1 second. Check the connection and upload the updated espring sketch."
+                if fresh else "No IR frame for over 1 second. Check the connection and upload IRFrontTest or espring."
             )
             self.draw()
         self.poll_id = self.root.after(50, self.poll)
