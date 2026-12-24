@@ -1527,17 +1527,75 @@ void handleOTAUpload() {
 }
 
 
-void handleIRCalibrate() {
+void enterStoppedManualMode() {
   manualMode = true;
   manualVy = manualVx = manualW = 0;
   motorTestIndex = -1;
   motorTestPwm = 0;
+  debugVX = debugVY = 0;
+  lastManualCommand = millis();
   stopAll();
+}
+
+void calibrateIRAmbient() {
+  enterStoppedManualMode();
   irRing.calibrate();
   ballWasVisible = false;
   lastFollowVx = 0;
   ballLostTime = millis();
+}
+
+void handleIRCalibrate() {
+  calibrateIRAmbient();
   server.send(200, "text/plain", "IR ambient captured. Switch to AUTO when ready.");
+}
+
+void serviceIRSerial() {
+  if (!Serial.available()) return;
+  switch (Serial.read()) {
+    case 's':
+    case 'S':
+      enterStoppedManualMode();
+      Serial.println("Motors stopped. MANUAL mode.");
+      break;
+    case 'k':
+    case 'K':
+      Serial.println("Capturing IR ambient. Keep the ball away.");
+      calibrateIRAmbient();
+      Serial.println("IR ambient captured. Switch to AUTO on the dashboard when ready.");
+      break;
+  }
+}
+
+void publishIRTelemetry() {
+  static unsigned long lastReport = 0;
+  const unsigned long now = millis();
+  if (now - lastReport < 100 || !irRing.fresh(now)) return;
+  lastReport = now;
+
+  // CSV: IRFRONT,detected,angle,state,acquire,keep,pin:raw:signal:ambient,...
+  // Send a complete frame when space is available, keeping motor control responsive.
+  char frame[256];
+  int length = snprintf(
+    frame, sizeof(frame), "IRFRONT,%u,%.1f,%s,%u,%u",
+    unsigned(irRing.detected(now)), irRing.angle,
+    manualMode ? "MANUAL" : ballControlState,
+    unsigned(IrRing::acquireCounts), unsigned(IrRing::keepCounts)
+  );
+  if (length < 0 || size_t(length) >= sizeof(frame) - 1) return;
+  for (uint8_t i = 0; i < IrRing::count; ++i) {
+    const int written = snprintf(
+      frame + length, sizeof(frame) - length, ",%u:%u:%u:%u",
+      unsigned(IrRing::pins[i]), unsigned(irRing.raw[i]),
+      unsigned(irRing.signal[i]), unsigned(irRing.baseline[i])
+    );
+    if (written < 0 || size_t(written) >= sizeof(frame) - length - 1) return;
+    length += written;
+  }
+  frame[length++] = '\n';
+  if (Serial.availableForWrite() >= length) {
+    Serial.write(reinterpret_cast<const uint8_t *>(frame), length);
+  }
 }
 
 void handleAPDSCalibrate() {
@@ -1856,6 +1914,7 @@ void serviceWiFi() {
 
 void setup() {
 
+  Serial.setTxBufferSize(512);
   Serial.begin(115200);
 
   // ----------------------------------------------------------
@@ -2077,6 +2136,8 @@ void setup() {
 
 void loop() {
 
+  serviceIRSerial();
+
   // Wi-Fi is a background/debug feature.
   // NEVER let Wi-Fi determine whether the soccer algorithm runs.
   serviceWiFi();
@@ -2112,5 +2173,6 @@ void loop() {
     followBall();
   }
 
+  publishIRTelemetry();
   delay(2);
 }
