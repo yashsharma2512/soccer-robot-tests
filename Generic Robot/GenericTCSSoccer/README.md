@@ -8,3 +8,9 @@ Open `GenericTCSSoccer.ino` for an Arduino Mega 2560. Edit `RobotConfig.h` in th
 - The IR receiver defaults are inherited from Generic Robot, A0–A8 in an evenly spaced clockwise ring. Edit `IR_PINS` to match the actual conditioned analog receiver ring before using ball following. This sketch requires analog receivers.
 
 The green floor calibration is saved with the sensor type and channel assignment. Changing either causes a new calibration at startup. Keep the robot over green and still, with the ball away. Run with wheels lifted first and verify each floor position and motor direction. The original Generic Robot sketch and hardware tests keep their own configurations.
+
+## IR visualiser
+
+Upload `IRRingTest/IRRingTest.ino` to the Mega for the visualiser. The test keeps motor outputs LOW and streams the analog IR readings. Edit `IRRingTest/RobotConfig.h` to match the IR pins and motor pins in the main sketch's `RobotConfig.h`.
+
+Close Serial Monitor, install the dependency with `python -m pip install pyserial`, then run `python ring_visualiser.py`. Choose or enter the COM port and click Connect. Keep the ball away during the three-second startup calibration. Use the calibration button to capture ambient again.
