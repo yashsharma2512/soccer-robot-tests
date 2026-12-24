@@ -4,7 +4,7 @@ Open `espring.ino` in Arduino IDE with `IrRing.h` in the same folder. Select **E
 
 ## Separate sensor tests
 
-Both tests are inside this `espring` folder. Open and upload one test sketch at a time with **ESP32 Dev Module** selected. Each test sets FL 25/26, FR 16/17, BL 27/14 and BR 18/19 LOW when it starts. Keep motor power off during uploading and reset.
+Both tests are inside this `espring` folder. Open and upload one test sketch at a time with **ESP32 Dev Module** selected. Each test sets FL 25/26, FR 4/13, BL 27/23 and BR 18/19 LOW when it starts. Keep motor power off during uploading and reset.
 
 | Test | Arduino sketch | View readings |
 | --- | --- | --- |
@@ -35,13 +35,20 @@ Connect the receiver ground to ESP32 GND. Each input needs a conditioned analog 
 | Motor | Driver input A | Driver input B |
 | --- | --- | --- |
 | FL | GPIO25 | GPIO26 |
-| FR | GPIO16 | GPIO17 |
-| BL | **GPIO27** | **GPIO14** |
+| FR | GPIO4 | GPIO13 |
+| BL | GPIO27 | GPIO23 |
 | BR | GPIO18 | GPIO19 |
 
-Connect the ESP32 and motor driver grounds. GPIO14 has a weak internal pull-up at reset, so keep the motor supply off when uploading, especially when checking for startup movement.
+Rewire with power off, then upload the matching updated sketch before applying motor power. These motor GPIOs support outputs on the classic ESP32-WROOM-32. [Espressif pinout](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html)
 
 The MPU and TCA9548A use GPIO21 (SDA) and GPIO22 (SCL). The APDS9960 channels are CH3 front, CH2 left, CH1 back and CH0 right. The existing floor illumination data signal uses GPIO15.
+
+Motor noise, supply drops and ground wiring can affect I2C reliability. The wiring changes still need testing on the robot.
+
+- Use a regulated 5 V supply with at least 1 A capacity for the ESP32 and logic sensors. Budget separately for the NeoPixels. The MDD3A's `5Vo` output is rated at 200 mA, while Espressif recommends a supply capable of at least 500 mA for the ESP32 chip. For USB bench testing, use USB as the ESP32's power source and disconnect its external 5 V feed. [Cytron specifications](https://www.cytron.io/p-3amp-4v-16v-dc-motor-driver-2-channels), [ESP32 power guidance](https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32/schematic-checklist.html), [DevKit power inputs](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html#power-supply-options)
+- Connect ESP32, sensors, regulator and both driver grounds. Give the motor drivers direct power returns to battery negative, with a separate logic-ground branch to the common ground point. [Power and ground connections](https://www.pololu.com/docs/0J25/3.a)
+- Use short, twisted motor-wire pairs sized for motor current, and route them away from SDA/SCL and sensor wires. Solder one **100 nF non-polar ceramic capacitor across each brushed motor's terminals**, close to the motor. [Motor-noise guidance](https://www.pololu.com/docs/0J55/3.c)
+- Keep SDA/SCL wiring short, use 3.3 V pull-ups on the ESP32 side, and retain the 100 kHz I2C clock while diagnosing faults.
 
 ## First run
 

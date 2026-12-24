@@ -11,8 +11,8 @@ const uint8_t TCA_ADDRESS = 0x70; // Change if A0/A1/A2 select 0x71..0x77.
 const uint8_t APDS_ADDRESS = 0x39;
 const uint8_t ATIME_VALUE = 0xFC; // Four 2.78 ms steps, about 11 ms.
 const uint8_t GAIN_VALUE = 1;     // 0=1x, 1=4x, 2=16x, 3=64x.
-// FL 25/26, FR 16/17, BL 27/14, BR 18/19.
-const uint8_t MOTOR_PINS[] = {25, 26, 16, 17, 27, 14, 18, 19};
+// FL 25/26, FR 4/13, BL 27/23, BR 18/19.
+const uint8_t MOTOR_PINS[] = {25, 26, 4, 13, 27, 23, 18, 19};
 const uint32_t ADC_LIMIT = (256UL - ATIME_VALUE) * 1025UL;
 const uint16_t SATURATION_COUNT = ADC_LIMIT < 65535UL ? ADC_LIMIT : 65535UL;
 const __FlashStringHelper *channelPosition(uint8_t channel) {
