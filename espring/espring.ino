@@ -103,11 +103,11 @@ void driveWithGyro(int vy, int vx);
 #define FL_PWM_A 25
 #define FL_PWM_B 26
 
-#define FR_PWM_A 4
-#define FR_PWM_B 13
+#define FR_PWM_A 16
+#define FR_PWM_B 17
 
 #define BL_PWM_A 27
-#define BL_PWM_B 23
+#define BL_PWM_B 14
 
 #define BR_PWM_A 18
 #define BR_PWM_B 19
@@ -2088,7 +2088,7 @@ void setup() {
   );
 
   Serial.println("IR ADC1, far right to far left: 33, 32, 35, 34, 39, 36");
-  Serial.println("Motor inputs: FL 25/26, FR 4/13, BL 27/23, BR 18/19");
+  Serial.println("BL motor inputs: GPIO27 and GPIO14");
 
   Serial.println(
     "I2C SDA = GPIO21"

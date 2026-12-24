@@ -4,7 +4,7 @@ Open `espring.ino` in Arduino IDE with `IrRing.h` in the same folder. Select **E
 
 ## Separate sensor tests
 
-Both tests are inside this `espring` folder. Open and upload one test sketch at a time with **ESP32 Dev Module** selected. Each test sets FL 25/26, FR 4/13, BL 27/23 and BR 18/19 LOW when it starts. Keep motor power off during uploading and reset.
+Both tests are inside this `espring` folder. Open and upload one test sketch at a time with **ESP32 Dev Module** selected. Each test sets FL 25/26, FR 16/17, BL 27/14 and BR 18/19 LOW when it starts. Keep motor power off during uploading and reset.
 
 | Test | Arduino sketch | View readings |
 | --- | --- | --- |
@@ -35,8 +35,8 @@ Connect the receiver ground to ESP32 GND. Each input needs a conditioned analog 
 | Motor | Driver input A | Driver input B |
 | --- | --- | --- |
 | FL | GPIO25 | GPIO26 |
-| FR | GPIO4 | GPIO13 |
-| BL | GPIO27 | GPIO23 |
+| FR | GPIO16 | GPIO17 |
+| BL | GPIO27 | GPIO14 |
 | BR | GPIO18 | GPIO19 |
 
 Rewire with power off, then upload the matching updated sketch before applying motor power. These motor GPIOs support outputs on the classic ESP32-WROOM-32. [Espressif pinout](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html)

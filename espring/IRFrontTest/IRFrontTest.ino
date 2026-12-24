@@ -8,7 +8,7 @@
 #error Select ESP32 Dev Module for the classic ESP32-WROOM-32.
 #endif
 
-const uint8_t MOTOR_PINS[] = {25, 26, 4, 13, 27, 23, 18, 19};
+const uint8_t MOTOR_PINS[] = {25, 26, 16, 17, 27, 14, 18, 19};
 IrRing irRing;
 
 void stopMotors() {
