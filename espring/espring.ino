@@ -11,7 +11,7 @@
 
   BALL SENSOR:
     Six analog receivers across the front on ADC1.
-    Far right to far left: GPIO36, 39, 34, 35, 32, 33.
+    Far right to far left: GPIO33, 32, 35, 34, 39, 36.
 
   SEARCH:
     Reverse diagonally with heading hold until the front array sees the ball.
@@ -2028,7 +2028,7 @@ void setup() {
     "======================================"
   );
 
-  Serial.println("IR ADC1, far right to far left: 36, 39, 34, 35, 32, 33");
+  Serial.println("IR ADC1, far right to far left: 33, 32, 35, 34, 39, 36");
   Serial.println("BL motor inputs: GPIO27 and GPIO14");
 
   Serial.println(

@@ -8,12 +8,12 @@ The six IR receivers cover the front of the robot. Connect them in order from th
 
 | Receiver | ESP32 analog input |
 | --- | --- |
-| 1 — Far right | SP (GPIO36) |
-| 2 — Right | SN (GPIO39) |
-| 3 — Centre right | GPIO34 |
-| 4 — Centre left | GPIO35 |
-| 5 — Left | GPIO32 |
-| 6 — Far left | GPIO33 |
+| 1 — Far right | GPIO33 |
+| 2 — Right | GPIO32 |
+| 3 — Centre right | GPIO35 |
+| 4 — Centre left | GPIO34 |
+| 5 — Left | SN (GPIO39) |
+| 6 — Far left | SP (GPIO36) |
 
 The starting bearing estimates are +75°, +45°, +15°, −15°, −45° and −75°. Edit `anglesDegrees` in `IrRing.h` to match the mounting angles, using positive angles for right and negative angles for left, within ±90°. The middle pair together represents straight ahead. The direction estimate combines the strongest receiver with its immediate neighbours.
 

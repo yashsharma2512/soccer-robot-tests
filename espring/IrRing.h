@@ -7,7 +7,7 @@ class IrRing {
  public:
   static constexpr uint8_t count = 6;
   // Across the front, from the robot's far right to its far left.
-  static constexpr uint8_t pins[count] = {36, 39, 34, 35, 32, 33};
+  static constexpr uint8_t pins[count] = {33, 32, 35, 34, 39, 36};
   // Starting estimates. Adjust to the actual receiver mounting angles.
   // Positive is right, negative is left. Use angles within [-90, 90].
   static constexpr float anglesDegrees[count] = {75, 45, 15, -15, -45, -75};
