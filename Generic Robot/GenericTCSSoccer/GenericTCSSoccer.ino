@@ -87,7 +87,7 @@ bool saveMotorDirections(uint8_t reverseMask) {
 // ============================================================
 // CONFIGURABLE ANALOG IR RECEIVERS
 // Each pin receives the voltage output of a photodiode receiver circuit.
-// Order across the front of the robot: far left to far right.
+// Receivers are evenly spaced, starting at the front and proceeding clockwise.
 // ============================================================
 
 constexpr size_t IR_COUNT = sizeof(IR_PINS) / sizeof(IR_PINS[0]);
@@ -102,6 +102,9 @@ uint16_t irRaw[IR_COUNT] = {};
 uint16_t irBaseline[IR_COUNT] = {};
 uint16_t irNoiseMargin[IR_COUNT] = {};
 uint16_t irSignal[IR_COUNT] = {};
+uint16_t irHeldSignal[IR_COUNT] = {};
+unsigned long irHeldAt[IR_COUNT] = {};
+constexpr unsigned long IR_PULSE_HOLD_MS = 150;
 uint16_t irPeak = 0;
 unsigned long lastIrPollUs = 0;
 unsigned long lastIrSampleMs = 0;
@@ -571,7 +574,7 @@ void sampleIrFrame() {
 
 bool irCandidate = false;
 unsigned long irCandidateSinceMs = 0;
-constexpr unsigned long IR_ACQUIRE_CONFIRM_MS = 100;
+constexpr unsigned long IR_ACQUIRE_CONFIRM_MS = 30;
 constexpr unsigned long IR_LOSS_CONFIRM_MS = 150;
 
 void calibrateIrAmbient() {
@@ -598,6 +601,8 @@ void calibrateIrAmbient() {
     irNoiseMargin[sensor] = (IR_HIGHER_WITH_BALL ? high[sensor] - baseline :
                                                    baseline - low[sensor]) + 3;
     irSignal[sensor] = 0;
+    irHeldSignal[sensor] = 0;
+    irHeldAt[sensor] = 0;
   }
   irPeak = 0;
   irBallVisible = false;
@@ -618,6 +623,7 @@ void serviceBallSensors() {
     irBallVisible = false;
     irCandidate = false;
     irCandidateSinceMs = millis();
+    memset(irHeldSignal, 0, sizeof(irHeldSignal));
   }
 
   irPeak = 0;
@@ -626,7 +632,16 @@ void serviceBallSensors() {
     int change = int(irRaw[sensor]) - int(irBaseline[sensor]);
     if (!IR_HIGHER_WITH_BALL) change = -change;
     change -= int(irNoiseMargin[sensor]);
-    irSignal[sensor] = change > 0 ? uint16_t(change) : 0;
+    const uint16_t current = change > 0 ? uint16_t(change) : 0;
+    const unsigned long sampleTime = millis();
+    if (irHeldSignal[sensor] && sampleTime - irHeldAt[sensor] >= IR_PULSE_HOLD_MS) {
+      irHeldSignal[sensor] = 0;
+    }
+    if (current >= IR_KEEP_COUNTS && current > irHeldSignal[sensor]) {
+      irHeldSignal[sensor] = current;
+      irHeldAt[sensor] = sampleTime;
+    }
+    irSignal[sensor] = irHeldSignal[sensor];
     if (irSignal[sensor] > irPeak) {
       irPeak = irSignal[sensor];
       strongest = sensor;
