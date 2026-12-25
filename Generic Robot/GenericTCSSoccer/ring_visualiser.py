@@ -4,6 +4,7 @@ import argparse
 import math
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 import serial
@@ -15,6 +16,12 @@ args = parser.parse_args()
 events = queue.Queue()
 link = None
 connection_id = 0
+# Signal threshold matches the default IR_ACQUIRE_COUNTS in RobotConfig.h.
+# Change this if you change that threshold in the IR test.
+ESTIMATE_THRESHOLD = 24
+ESTIMATE_HOLD_SECONDS = 0.25
+last_estimate_time = 0.0
+last_estimate_angle = 0.0
 root = tk.Tk()
 root.title("IR ring")
 controls = tk.Frame(root)
@@ -34,7 +41,8 @@ def refresh_ports():
         port.set(available[0])
 
 def disconnect():
-    global link, connection_id
+    global link, connection_id, last_estimate_time
+    last_estimate_time = 0.0
     connection_id += 1
     if link is not None:
         link.close()
@@ -82,6 +90,7 @@ tk.Button(root, text="Calibrate with ball away", command=calibrate).pack(pady=8)
 refresh_ports()
 
 def draw(line):
+    global last_estimate_time, last_estimate_angle
     fields = line.split(",")
     if fields[0] != "RING":
         status.set(line)
@@ -106,10 +115,21 @@ def draw(line):
         canvas.create_oval(x-size, y-size, x+size, y+size, fill="#ee7e37" if signal else "#b5c5bd", outline="")
         lx, ly = cx + (radius+58)*math.sin(theta), cy - (radius+58)*math.cos(theta)
         canvas.create_text(lx, ly, text=f"A{pin}\n{raw} / {signal}", font=("Arial", 10))
-    if detected:
-        theta = math.radians(angle)
-        canvas.create_line(cx, cy, cx+160*math.sin(theta), cy-160*math.cos(theta), arrow=tk.LAST, width=5, fill="#e36c24")
-    canvas.create_text(cx, cy+65, text=f"Ball {angle:.0f}°" if detected else "No ball", font=("Arial", 16, "bold"))
+    now = time.monotonic()
+    strongest_signal = max(sensor[2] for sensor in sensors)
+    if detected or strongest_signal >= ESTIMATE_THRESHOLD:
+        last_estimate_time = now
+        last_estimate_angle = angle
+    estimated = last_estimate_time > 0 and now - last_estimate_time <= ESTIMATE_HOLD_SECONDS
+    if detected or estimated:
+        display_angle = angle if detected else last_estimate_angle
+        theta = math.radians(display_angle)
+        color = "#e36c24" if detected else "#bc8421"
+        canvas.create_line(cx, cy, cx+160*math.sin(theta), cy-160*math.cos(theta), arrow=tk.LAST, width=5, fill=color)
+        label = f"Ball {display_angle:.0f}°" if detected else f"Estimate {display_angle:.0f}° (not confirmed)"
+    else:
+        label = "No ball"
+    canvas.create_text(cx, cy+65, text=label, font=("Arial", 16, "bold"))
     status.set("raw / corrected signal   •   0° front, positive clockwise")
 
 def poll():

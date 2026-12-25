@@ -14,3 +14,5 @@ The green floor calibration is saved with the sensor type and channel assignment
 Upload `IRRingTest/IRRingTest.ino` to the Mega for the visualiser. The test keeps motor outputs LOW and streams the analog IR readings. Edit `IRRingTest/RobotConfig.h` to match the IR pins and motor pins in the main sketch's `RobotConfig.h`.
 
 Close Serial Monitor, install the dependency with `python -m pip install pyserial`, then run `python ring_visualiser.py`. Choose or enter the COM port and click Connect. Keep the ball away during the three-second startup calibration. Use the calibration button to capture ambient again.
+
+The visualiser shows a confirmed ball direction when the test reports detection. When a short pulse reaches the threshold before detection is confirmed, it shows a briefly held **Estimate**. This estimate is a display aid and does not change the soccer sketch's detection logic. The visualiser's `ESTIMATE_THRESHOLD` defaults to 24 and should match `IR_ACQUIRE_COUNTS` in the test config.
