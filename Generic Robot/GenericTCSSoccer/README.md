@@ -15,4 +15,6 @@ Upload `IRRingTest/IRRingTest.ino` to the Mega for the visualiser. The test keep
 
 Close Serial Monitor, install the dependency with `python -m pip install pyserial`, then run `python ring_visualiser.py`. Choose or enter the COM port and click Connect. Keep the ball away during the three-second startup calibration. Use the calibration button to capture ambient again.
 
-The visualiser shows a confirmed ball direction when the test reports detection. When a short pulse reaches the threshold before detection is confirmed, it shows a briefly held **Estimate**. This estimate is a display aid and does not change the soccer sketch's detection logic. The visualiser's `ESTIMATE_THRESHOLD` defaults to 24 and should match `IR_ACQUIRE_COUNTS` in the test config.
+The visualiser shows a confirmed ball direction when the test reports detection. When a short pulse reaches the threshold before detection is confirmed, it shows a briefly held **Estimate**. This estimate is a display aid and does not change the soccer sketch's detection logic. The visualiser's `ESTIMATE_THRESHOLD` defaults to 8 and should match `IR_ACQUIRE_COUNTS` in the test config.
+
+The IR test holds brief signal peaks for up to 150 ms and uses starting acquire/keep thresholds of 8/5 counts. In one stationary 50 cm trial, 116 of 123 readings confirmed the ball and 0 of 16 ball-away readings detected it. Recheck under field lighting and from every direction. The soccer sketch uses its own detection settings.

@@ -16,9 +16,9 @@ args = parser.parse_args()
 events = queue.Queue()
 link = None
 connection_id = 0
-# Signal threshold matches the default IR_ACQUIRE_COUNTS in RobotConfig.h.
+# Signal threshold matches IR_ACQUIRE_COUNTS in IRRingTest/RobotConfig.h.
 # Change this if you change that threshold in the IR test.
-ESTIMATE_THRESHOLD = 24
+ESTIMATE_THRESHOLD = 8
 ESTIMATE_HOLD_SECONDS = 0.25
 last_estimate_time = 0.0
 last_estimate_angle = 0.0
