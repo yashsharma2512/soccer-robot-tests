@@ -18,7 +18,7 @@ struct ApdsColor {
 
 enum class ColorRead : uint8_t { Ready, Waiting, Failed };
 
-// APDS9960 x4 on a TCA9548A. The ground strip is on Mega D15.
+// APDS9960 x4 on a TCA9548A. The ground strip is on Mega D11.
 constexpr uint8_t TCA_ADDR = 0x70;
 constexpr uint8_t APDS_ADDR = 0x39;
 constexpr uint8_t APDS_ENABLE_REG = 0x80;
@@ -49,7 +49,7 @@ constexpr int LINE_ESCAPE_SPEED = 165;
 const uint8_t apdsChannels[] = {1, 0, 2, 3};
 const char *const apdsNames[] = {"FRONT", "LEFT", "BACK", "RIGHT"};
 constexpr uint8_t apdsCount = sizeof(apdsChannels);
-Adafruit_NeoPixel apdsPixels(16, 15, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel apdsPixels(16, 11, NEO_GRB + NEO_KHZ800);
 
 struct GreenReference {
   float red;

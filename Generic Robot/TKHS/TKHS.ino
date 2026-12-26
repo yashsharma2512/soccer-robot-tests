@@ -1061,7 +1061,7 @@ void setup() {
   );
 
   Serial.println(
-    "NeoPixel = D15 / 16 LEDs / BRIGHT WHITE"
+    "NeoPixel = D11 / 16 LEDs / BRIGHT WHITE"
   );
 
   Serial.println(

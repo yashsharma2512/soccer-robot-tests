@@ -12,7 +12,7 @@
 constexpr uint8_t TCA_ADDR = 0x70, APDS_ADDR = 0x39;
 constexpr uint8_t APDS_ATIME = 0xFC, APDS_GAIN = 0x01;
 const uint8_t motorPins[] = {FL_PWM_A, FL_PWM_B, FR_PWM_A, FR_PWM_B, BL_PWM_A, BL_PWM_B, BR_PWM_A, BR_PWM_B};
-Adafruit_NeoPixel lights(16, 15, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel lights(16, 11, NEO_GRB + NEO_KHZ800);
 bool ready[8], haveBaseline[8];
 uint16_t baseline[8];
 unsigned long lastReport;
