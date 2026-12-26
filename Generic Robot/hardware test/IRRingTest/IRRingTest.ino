@@ -12,6 +12,9 @@ constexpr unsigned long IR_MAX_AGE_MS = 50;
 constexpr uint8_t IR_SAMPLE_SWEEPS = 2, IR_BASELINE_FRAMES = 32;
 constexpr int IR_CENTER_POSITION = 0;
 uint16_t irRaw[IR_COUNT] = {}, irBaseline[IR_COUNT] = {}, irNoiseMargin[IR_COUNT] = {}, irSignal[IR_COUNT] = {}, irPeak = 0;
+uint16_t irHeldSignal[IR_COUNT] = {};
+unsigned long irHeldAt[IR_COUNT] = {};
+constexpr unsigned long IR_PULSE_HOLD_MS = 150;
 unsigned long lastIrPollUs = 0, lastIrSampleMs = 0;
 bool irFrameReady = false, irBallVisible = false;
 int lastPosition = 0;
@@ -40,7 +43,7 @@ void sampleIrFrame() {
 
 bool irCandidate = false;
 unsigned long irCandidateSinceMs = 0;
-constexpr unsigned long IR_ACQUIRE_CONFIRM_MS = 100;
+constexpr unsigned long IR_ACQUIRE_CONFIRM_MS = 30;
 constexpr unsigned long IR_LOSS_CONFIRM_MS = 150;
 
 void calibrateIrAmbient() {
@@ -66,6 +69,8 @@ void calibrateIrAmbient() {
     irNoiseMargin[sensor] = (IR_HIGHER_WITH_BALL ? high[sensor] - baseline :
                                                    baseline - low[sensor]) + 3;
     irSignal[sensor] = 0;
+    irHeldSignal[sensor] = 0;
+    irHeldAt[sensor] = 0;
   }
   irPeak = 0;
   irBallVisible = false;
@@ -93,7 +98,16 @@ void serviceBallSensors() {
     int change = int(irRaw[sensor]) - int(irBaseline[sensor]);
     if (!IR_HIGHER_WITH_BALL) change = -change;
     change -= int(irNoiseMargin[sensor]);
-    irSignal[sensor] = change > 0 ? uint16_t(change) : 0;
+    const uint16_t current = change > 0 ? uint16_t(change) : 0;
+    const unsigned long sampleTime = millis();
+    if (irHeldSignal[sensor] && sampleTime - irHeldAt[sensor] >= IR_PULSE_HOLD_MS) {
+      irHeldSignal[sensor] = 0;
+    }
+    if (current >= IR_KEEP_COUNTS && current > irHeldSignal[sensor]) {
+      irHeldSignal[sensor] = current;
+      irHeldAt[sensor] = sampleTime;
+    }
+    irSignal[sensor] = irHeldSignal[sensor];
     if (irSignal[sensor] > irPeak) {
       irPeak = irSignal[sensor];
       strongest = sensor;
