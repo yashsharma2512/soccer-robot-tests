@@ -15,6 +15,7 @@
 #error Select Arduino Mega or Mega 2560 with the ATmega2560 processor.
 #endif
 
+#include "RobotConfig.h"
 #include "VvskFloor.h"
 
 // Mega hardware I2C pins: SDA D20, SCL D21.
@@ -38,18 +39,6 @@ extern int debugVY;
 // BR = Back Right
 // ============================================================
 
-#define FL_PWM_A 7
-#define FL_PWM_B 9
-
-#define FR_PWM_A 2
-#define FR_PWM_B 4
-
-#define BL_PWM_A 3
-#define BL_PWM_B 5
-
-#define BR_PWM_A 8
-#define BR_PWM_B 10
-
 // ============================================================
 // MOTOR STRUCTURE
 // ============================================================
@@ -66,7 +55,6 @@ Motor motorBL = {BL_PWM_A, BL_PWM_B, -1};
 Motor motorBR = {BR_PWM_A, BR_PWM_B, 1};
 
 // Bit 0 = FL, 1 = FR, 2 = BL, 3 = BR. The original BL polarity is reversed.
-const uint8_t DEFAULT_MOTOR_REVERSE_MASK = 0x04;
 uint8_t motorReverseMask = DEFAULT_MOTOR_REVERSE_MASK;
 
 void applyMotorDirections(uint8_t reverseMask) {
@@ -97,27 +85,27 @@ bool saveMotorDirections(uint8_t reverseMask) {
 
 
 // ============================================================
-// SIX ANALOG IR PHOTODIODES
+// CONFIGURABLE ANALOG IR RECEIVERS
 // Each pin receives the voltage output of a photodiode receiver circuit.
-// Order across the front of the robot: far left to far right.
+// Six receivers form a front arc, ordered from far right to far left.
 // ============================================================
 
-constexpr uint8_t IR_PINS[] = {A0, A2, A4, A6, A8, A10};
-constexpr uint8_t IR_COUNT = sizeof(IR_PINS);
-constexpr bool IR_HIGHER_WITH_BALL = true;
-constexpr uint16_t IR_ACQUIRE_COUNTS = 24;
-constexpr uint16_t IR_KEEP_COUNTS = 14;
+constexpr size_t IR_COUNT = sizeof(IR_PINS) / sizeof(IR_PINS[0]);
+static_assert(IR_COUNT >= 3 && IR_COUNT <= 16, "Configure 3 to 16 IR receiver pins.");
+static_assert(IR_COUNT == sizeof(IR_ANGLES_DEG) / sizeof(IR_ANGLES_DEG[0]), "Each IR receiver needs an angle");
 constexpr unsigned long IR_POLL_INTERVAL_US = 5000;
 constexpr unsigned long IR_MAX_AGE_MS = 50;
 constexpr uint8_t IR_SAMPLE_SWEEPS = 2;
 constexpr uint8_t IR_BASELINE_FRAMES = 32;
-constexpr int IR_CENTER_POSITION = 2500;
-constexpr int IR_POSITION_STEP = 1000;
+constexpr int IR_CENTER_POSITION = 0;  // Degrees clockwise from the front.
 
 uint16_t irRaw[IR_COUNT] = {};
 uint16_t irBaseline[IR_COUNT] = {};
 uint16_t irNoiseMargin[IR_COUNT] = {};
 uint16_t irSignal[IR_COUNT] = {};
+uint16_t irHeldSignal[IR_COUNT] = {};
+unsigned long irHeldAt[IR_COUNT] = {};
+constexpr unsigned long IR_PULSE_HOLD_MS = 150;
 uint16_t irPeak = 0;
 unsigned long lastIrPollUs = 0;
 unsigned long lastIrSampleMs = 0;
@@ -130,13 +118,52 @@ int debugVX = 0;
 int debugVY = 0;
 bool debugBallDetected = false;
 
+// Separate from motor (0), floor (256), and heading (512) records.
+constexpr int IR_EEPROM_BASE = 600;
+constexpr int GYRO_EEPROM_BASE = 900;
+struct StoredIR {
+  uint8_t count, polarity;
+  uint8_t pins[16];
+  uint16_t baseline[16], margin[16];
+};
+static_assert(IR_EEPROM_BASE + 2 * (1 + sizeof(VvskSettings::Slot<StoredIR>)) <= GYRO_EEPROM_BASE, "IR EEPROM overlap");
+bool irCalibrationReady = false;
+bool gyroCalibrationReady = false;
+bool gyroReadOK = false;
+
+bool loadIRCalibration() {
+  VvskSettings::Slot<StoredIR> slot;
+  if (VvskSettings::latest(IR_EEPROM_BASE, slot) < 0 ||
+      slot.data.count != IR_COUNT || slot.data.polarity != IR_HIGHER_WITH_BALL) return false;
+  for (uint8_t i = 0; i < IR_COUNT; ++i) {
+    if (slot.data.pins[i] != IR_PINS[i] || slot.data.baseline[i] > 1023 ||
+        slot.data.margin[i] > 1026) return false;
+  }
+  for (uint8_t i = 0; i < IR_COUNT; ++i) {
+    irBaseline[i] = slot.data.baseline[i];
+    irNoiseMargin[i] = slot.data.margin[i];
+  }
+  return true;
+}
+
+bool saveIRCalibration() {
+  StoredIR record = {};
+  record.count = IR_COUNT;
+  record.polarity = IR_HIGHER_WITH_BALL;
+  for (uint8_t i = 0; i < IR_COUNT; ++i) {
+    record.pins[i] = IR_PINS[i];
+    record.baseline[i] = irBaseline[i];
+    record.margin[i] = irNoiseMargin[i];
+  }
+  return VvskSettings::save(IR_EEPROM_BASE, record);
+}
+
 // ============================================================
 // BALL FOLLOW SPEEDS
 // ============================================================
 
 const int BALL_FORWARD_SPEED = 150;
 const int BALL_STRAFE_SPEED = 130;
-const int CENTER_DEADZONE = 250;
 
 // ============================================================
 // SEARCH SETTINGS
@@ -175,6 +202,16 @@ const float GYRO_SENS = 131.0;
 
 float gyroZBiasRaw = 0.0;
 
+bool loadGyroCalibration() {
+  VvskSettings::Slot<float> slot;
+  if (VvskSettings::latest(GYRO_EEPROM_BASE, slot) < 0 ||
+      !isfinite(slot.data) || fabsf(slot.data) > 32767) return false;
+  gyroZBiasRaw = slot.data;
+  return true;
+}
+
+
+
 float currentYaw = 0.0;
 float targetYaw = 0.0;
 
@@ -212,11 +249,12 @@ int16_t readGyroZRaw() {
 
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(REG_GYRO_ZOUT_H);
-  Wire.endTransmission(false);
+  Wire.clearWireTimeoutFlag();
+  gyroReadOK = Wire.endTransmission(false) == 0;
+  if (gyroReadOK) gyroReadOK = Wire.requestFrom(uint8_t(MPU_ADDR), uint8_t(2)) == 2;
+  gyroReadOK = gyroReadOK && !Wire.getWireTimeoutFlag();
 
-  Wire.requestFrom(MPU_ADDR, 2);
-
-  if (Wire.available() >= 2) {
+  if (gyroReadOK && Wire.available() >= 2) {
 
     uint8_t highByte = Wire.read();
     uint8_t lowByte = Wire.read();
@@ -224,6 +262,7 @@ int16_t readGyroZRaw() {
     return (int16_t)((highByte << 8) | lowByte);
   }
 
+  gyroReadOK = false;
   return 0;
 }
 
@@ -276,8 +315,13 @@ void calibrateGyro() {
     i++
   ) {
 
-    sum += readGyroZRaw();
-
+    int16_t raw = readGyroZRaw();
+    if (!gyroReadOK) {
+      Serial.println(F("Gyro read failed. Calibration not saved."));
+      gyroCalibrationReady = false;
+      return;
+    }
+    sum += raw;
     delay(3);
   }
 
@@ -287,7 +331,8 @@ void calibrateGyro() {
   Serial.print("Gyro Z bias = ");
   Serial.println(gyroZBiasRaw);
 
-  Serial.println("Calibration complete.");
+  gyroCalibrationReady = VvskSettings::save(GYRO_EEPROM_BASE, gyroZBiasRaw);
+  Serial.println(gyroCalibrationReady ? F("Gyro saved.") : F("Gyro EEPROM save failed."));
   Serial.println();
 }
 
@@ -313,6 +358,11 @@ void updateYaw() {
 
   int16_t raw =
     readGyroZRaw();
+  if (!gyroReadOK) {
+    gyroCalibrationReady = false;
+    stopAll();
+    return;
+  }
 
   float gyroZ =
     (raw - gyroZBiasRaw) / GYRO_SENS;
@@ -523,11 +573,18 @@ void sampleIrFrame() {
   }
 }
 
+bool irCandidate = false;
+unsigned long irCandidateSinceMs = 0;
+constexpr unsigned long IR_ACQUIRE_CONFIRM_MS = 30;
+constexpr unsigned long IR_LOSS_CONFIRM_MS = 150;
+
 void calibrateIrAmbient() {
   stopAll();
-  Serial.println(F("Calibrating IR ambient. Keep the ball away from the sensors."));
+  Serial.println(F("Calibrating IR ambient in 3 seconds. Keep the ball away."));
+  delay(3000);
   uint32_t sums[IR_COUNT] = {};
-  uint16_t low[IR_COUNT] = {1023, 1023, 1023, 1023, 1023, 1023};
+  uint16_t low[IR_COUNT];
+  for (uint8_t sensor = 0; sensor < IR_COUNT; ++sensor) low[sensor] = 1023;
   uint16_t high[IR_COUNT] = {};
   for (uint8_t frame = 0; frame < IR_BASELINE_FRAMES; ++frame) {
     sampleIrFrame();
@@ -545,12 +602,17 @@ void calibrateIrAmbient() {
     irNoiseMargin[sensor] = (IR_HIGHER_WITH_BALL ? high[sensor] - baseline :
                                                    baseline - low[sensor]) + 3;
     irSignal[sensor] = 0;
+    irHeldSignal[sensor] = 0;
+    irHeldAt[sensor] = 0;
   }
   irPeak = 0;
   irBallVisible = false;
+  irCandidate = false;
+  irCandidateSinceMs = millis();
   irFrameReady = false;
   lastPosition = IR_CENTER_POSITION;
-  Serial.println(F("IR ambient calibration complete."));
+  irCalibrationReady = saveIRCalibration();
+  Serial.println(irCalibrationReady ? F("IR ambient saved.") : F("IR EEPROM save failed."));
 }
 
 void serviceBallSensors() {
@@ -560,6 +622,9 @@ void serviceBallSensors() {
   sampleIrFrame();
   if (irFrameReady && millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
     irBallVisible = false;
+    irCandidate = false;
+    irCandidateSinceMs = millis();
+    memset(irHeldSignal, 0, sizeof(irHeldSignal));
   }
 
   irPeak = 0;
@@ -568,7 +633,16 @@ void serviceBallSensors() {
     int change = int(irRaw[sensor]) - int(irBaseline[sensor]);
     if (!IR_HIGHER_WITH_BALL) change = -change;
     change -= int(irNoiseMargin[sensor]);
-    irSignal[sensor] = change > 0 ? uint16_t(change) : 0;
+    const uint16_t current = change > 0 ? uint16_t(change) : 0;
+    const unsigned long sampleTime = millis();
+    if (irHeldSignal[sensor] && sampleTime - irHeldAt[sensor] >= IR_PULSE_HOLD_MS) {
+      irHeldSignal[sensor] = 0;
+    }
+    if (current >= IR_KEEP_COUNTS && current > irHeldSignal[sensor]) {
+      irHeldSignal[sensor] = current;
+      irHeldAt[sensor] = sampleTime;
+    }
+    irSignal[sensor] = irHeldSignal[sensor];
     if (irSignal[sensor] > irPeak) {
       irPeak = irSignal[sensor];
       strongest = sensor;
@@ -577,23 +651,33 @@ void serviceBallSensors() {
 
   const uint16_t threshold = irBallVisible ? IR_KEEP_COUNTS : IR_ACQUIRE_COUNTS;
   const bool detected = irPeak >= threshold;
-  if (detected) {
-    const uint8_t first = strongest == 0 ? 0 : strongest - 1;
-    const uint8_t last = strongest == IR_COUNT - 1 ? strongest : strongest + 1;
-    uint32_t weightedPosition = 0;
-    uint16_t totalWeight = 0;
-    for (uint8_t sensor = first; sensor <= last; ++sensor) {
-      const uint16_t weight = irSignal[sensor];
-      const int sensorPosition = (IR_COUNT - 1 - sensor) * IR_POSITION_STEP;
-      weightedPosition += uint32_t(weight) * sensorPosition;
-      totalWeight += weight;
-    }
-    // The existing mixer expects 5000 on the left and 0 on the right.
-    const int position = weightedPosition / totalWeight;
-    lastPosition = irBallVisible ? (lastPosition + position) / 2 : position;
+  const unsigned long nowMs = millis();
+  if (detected != irCandidate) {
+    irCandidate = detected;
+    irCandidateSinceMs = nowMs;
   }
-  irBallVisible = detected;
-  lastIrSampleMs = millis();
+  if (detected) {
+    // Only use adjacent sensors: the ends of the front arc do not wrap.
+    const uint8_t first = strongest == 0 ? 0 : strongest - 1;
+    const uint8_t last = strongest + 1 < IR_COUNT ? strongest + 1 : strongest;
+    float weightedAngle = 0.0f;
+    uint32_t strengthSum = 0;
+    for (uint8_t sensor = first; sensor <= last; ++sensor) {
+      weightedAngle += float(irSignal[sensor]) * IR_ANGLES_DEG[sensor];
+      strengthSum += irSignal[sensor];
+    }
+    if (strengthSum) {
+      const float position = weightedAngle / strengthSum;
+      lastPosition = irBallVisible
+        ? int(lastPosition + (position - lastPosition) * 0.5f)
+        : int(position);
+    }
+  }
+  const unsigned long confirmMs = irCandidate ? IR_ACQUIRE_CONFIRM_MS : IR_LOSS_CONFIRM_MS;
+  if (irBallVisible != irCandidate && nowMs - irCandidateSinceMs >= confirmMs) {
+    irBallVisible = irCandidate;
+  }
+  lastIrSampleMs = nowMs;
   irFrameReady = true;
 }
 
@@ -616,47 +700,13 @@ void printIrReadings() {
   const bool detected = readBall(position);
   Serial.print(F(" | peak="));
   Serial.print(irPeak);
-  Serial.print(detected ? F(" | BALL position=") : F(" | NO BALL last position="));
+  Serial.print(detected ? F(" | BALL angle=") : F(" | NO BALL last angle="));
   Serial.println(position);
 }
 
 // ============================================================
 // BALL STRAFE
 // ============================================================
-
-int calculateBallStrafe(
-  int position
-) {
-
-  int error =
-    2500 - position;
-
-  if (
-    abs(error) <
-    CENTER_DEADZONE
-  ) {
-
-    return 0;
-  }
-
-  int vx =
-    map(
-      error,
-      -2500,
-      2500,
-      -BALL_STRAFE_SPEED,
-      BALL_STRAFE_SPEED
-    );
-
-  vx =
-    constrain(
-      vx,
-      -BALL_STRAFE_SPEED,
-      BALL_STRAFE_SPEED
-    );
-
-  return vx;
-}
 
 // ============================================================
 // SEARCH
@@ -668,8 +718,8 @@ void searchForBall() {
   unsigned long elapsed =
     (millis() - ballLostTime) % SEARCH_CYCLE_TIME;
 
-  // The old position scale is reversed: >2500 means the ball was left.
-  int side = (lastPosition > 2500) ? -1 : 1;
+  // Search toward the last known side.
+  int side = (lastPosition < 0) ? -1 : 1;
   int vy = 0;
   int vx = 0;
 
@@ -697,9 +747,11 @@ void searchForBall() {
 // FOLLOW BALL
 // ============================================================
 
+bool greenDetectionEnabled = true;
+
 void followBall() {
 
-  if (!apdsReadingsReady() || !irFrameReady || millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
+  if (!gyroCalibrationReady || !irCalibrationReady || (greenDetectionEnabled && !apdsReadingsReady()) || !irFrameReady || millis() - lastIrSampleMs > IR_MAX_AGE_MS) {
     stopAll();
     return;
   }
@@ -709,14 +761,14 @@ void followBall() {
   // Escape uses translation only (w = 0).
 
   int escapeForward, escapeRight;
-  if (floorEscape(escapeForward, escapeRight)) {
+  if (greenDetectionEnabled && floorEscape(escapeForward, escapeRight)) {
     debugVX = escapeRight;
     debugVY = escapeForward;
     driveWithGyro(escapeForward, escapeRight);
     return;
   }
 
-  int position = 2500;
+  int position = IR_CENTER_POSITION;
 
   bool ballDetected =
     readBall(position);
@@ -743,13 +795,8 @@ void followBall() {
   ballWasVisible =
     true;
 
-  int vx =
-    calculateBallStrafe(
-      position
-    );
-
-  int vy =
-    BALL_FORWARD_SPEED;
+  int vx = abs(position) < 8 ? 0 : constrain(long(position) * BALL_STRAFE_SPEED / 75, -BALL_STRAFE_SPEED, BALL_STRAFE_SPEED);
+  int vy = BALL_FORWARD_SPEED;
 
   debugBallPosition = position;
   debugVX = vx;
@@ -790,15 +837,30 @@ void printMotorDirections() {
 }
 
 void printCommands() {
-  Serial.println(F("Commands: a=AUTO, s=STOP, c=gyro recalibrate, g/v=green recalibrate, h=save facing"));
+  Serial.println(F("Commands: cal=calibration mode, a=AUTO, s=STOP, c=gyro, g/v=green, h=heading"));
   Serial.println(F("l=show APDS readings, p=show directions, d1..d4=flip and save FL/FR/BL/BR"));
+  Serial.println(F("n=ball test without green detection; a=normal AUTO with green detection"));
   Serial.println(F("i=show IR raw/signal and ball position, k=calibrate IR ambient"));
   Serial.println(F("t1f..t4f or t1r..t4r=test one motor for 700 ms"));
 }
 
 void processSerialCommand(const char* command) {
-  if (strcmp(command, "a") == 0) {
+  if (strcmp(command, "cal") == 0) {
+    manualMode = true;
+    motorTestIndex = -1;
     stopAll();
+    Serial.println(F("CAL MODE: c gyro, g green, k IR, h heading, a AUTO."));
+  } else if (strcmp(command, "n") == 0) {
+    stopAll();
+    motorTestIndex = -1;
+    ballLostTime = millis();
+    ballWasVisible = false;
+    greenDetectionEnabled = false;
+    manualMode = false;
+    Serial.println(F("BALL TEST: green detection OFF. Send s to stop or a for normal AUTO."));
+  } else if (strcmp(command, "a") == 0) {
+    stopAll();
+    greenDetectionEnabled = true;
     motorTestIndex = -1;
     ballLostTime = millis();
     ballWasVisible = false;
@@ -922,8 +984,12 @@ void setup() {
 
   mpuInit();
 
-  calibrateGyro();
-  calibrateIrAmbient();
+  gyroCalibrationReady = loadGyroCalibration();
+  if (gyroCalibrationReady) Serial.println(F("Loaded gyro calibration."));
+  else calibrateGyro();
+  irCalibrationReady = loadIRCalibration();
+  if (irCalibrationReady) Serial.println(F("Loaded IR calibration."));
+  else calibrateIrAmbient();
 
   // ----------------------------------------------------------
   // HEADING
@@ -936,8 +1002,8 @@ void setup() {
     millis();
 
   lastPosition =
-    2500;
-  debugBallPosition = 2500;
+    IR_CENTER_POSITION;
+  debugBallPosition = IR_CENTER_POSITION;
   debugBallDetected = false;
   debugVX = 0;
   debugVY = 0;
@@ -954,7 +1020,7 @@ void setup() {
   );
 
   Serial.println(
-    "vvsK Code | SIX ANALOG IR RECEIVERS"
+    "vvsK | ANALOG IR RECEIVERS"
   );
 
   Serial.println(
@@ -969,9 +1035,9 @@ void setup() {
     "======================================"
   );
 
-  Serial.println(F("IR inputs A0, A2, A4, A6, A8, A10 (left to right)."));
+  Serial.print(F("IR receiver count: ")); Serial.println(IR_COUNT);
   Serial.println(F("i shows readings, k captures ambient."));
-  Serial.println(F("Ball position 5000 = left, 2500 = centre, 0 = right."));
+  Serial.println(F("Ball angle: 0 front, +90 right, +/-180 back, -90 left."));
 
   Serial.println(
     "I2C SDA = D20"
@@ -994,7 +1060,7 @@ void setup() {
   );
 
   Serial.println(
-    "NeoPixel = D15 / 16 LEDs / BRIGHT WHITE"
+    "NeoPixel = D11 / 16 LEDs / BRIGHT WHITE"
   );
 
   Serial.println(
@@ -1020,7 +1086,7 @@ void setup() {
 void loop() {
   if (millis() - lastYawUpdateMs >= 5) updateYaw();
   serviceSerialCommands();
-  serviceAPDS();
+  if (greenDetectionEnabled) serviceAPDS();
   serviceBallSensors();
 
   if (manualMode) {
