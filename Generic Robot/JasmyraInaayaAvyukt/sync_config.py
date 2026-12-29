@@ -1,4 +1,4 @@
-"""Copy robotBLBLW settings into the separate hardware test sketches."""
+"""Copy JasmyraInaayaAvyukt settings into the separate hardware test sketches."""
 from pathlib import Path
 from shutil import copyfile
 

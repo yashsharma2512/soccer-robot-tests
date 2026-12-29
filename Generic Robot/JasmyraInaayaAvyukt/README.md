@@ -1,6 +1,6 @@
-# robotBLBLW
+# JasmyraInaayaAvyukt
 
-Open robotBLBLW.ino in Arduino IDE with RobotConfig.h and VvskFloor.h in the same folder. Select Arduino Mega 2560 and install Adafruit NeoPixel.
+Open JasmyraInaayaAvyukt.ino in Arduino IDE with RobotConfig.h and VvskFloor.h in the same folder. Select Arduino Mega 2560 and install Adafruit NeoPixel.
 
 Motor pins, ring inputs, and IR thresholds are in RobotConfig.h. Floor mux channels are in VvskFloor.h, in front, left, back, right order. The ring inputs are evenly spaced from the front clockwise.
 
